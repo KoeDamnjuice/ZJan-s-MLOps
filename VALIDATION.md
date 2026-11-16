@@ -1,28 +1,37 @@
-# /data/ardic 架构迁移验证
+# 精简训练仓库与集中 MLflow 验证
 
-日期：2026-11-16（日本时间）。服务器：10.199.226.22。
+2026-11-16，日本时间。服务器 10.199.226.22。
 
-## 已完成
+## 最终职责
 
-- 三个仓库位于 /data/ardic/repositories：ardic-mlops-platform、ardic-yolo-training、ardic-swift-training。
-- 数据、模型、输出分别集中在 storage/datasets、storage/models、storage/outputs，日志集中在 logs。原有相对路径通过兼容链接继续可用。
-- Dockerfile、Compose、依赖构建快照、构建及启停脚本全部归平台仓库。两个训练仓库没有活动 Docker 配置，也没有容器管理脚本。
-- 已构建 ardic/yolo-dev:20261116、ardic/swift-dev:20261116。运行镜像不复制训练代码，代码由 bind mount 提供。SWIFT 镜像已安装 Git，SWIFT 代码已初始化 Git。
-- Compose 管理 mlflow、yolo-dev、swift-dev 三个服务；都健康。YOLO 使用物理 GPU 0，SWIFT 使用物理 GPU 1。
-- 1,037 个数据、模型、输出和历史 MLflow 产物文件 SHA-256 校验一致；YOLO 原用户配置内容一致；迁移数据库 integrity_check 通过。
-- 两个容器的 pip check、Git 版本读取、GPU 三步优化、MLflow 指标读写与产物往返通过。
-- YOLO 原训练入口完成一轮合成训练：run a414e9dc93b241c5ba3ba4b069ebbed7，14 个指标，FINISHED；best.pt 已下载验证。
-- SWIFT 原入口完成三步 QLoRA：run 99b1dd9029064b598e492d304c2815fa，15 个指标，FINISHED；checkpoint-3/adapter_model.safetensors 已验证。
-- 新服务可下载迁移前的 YOLO best.pt，证明历史 MLflow 产物路径仍有效。
-- 实际执行 stop.sh / start.sh 后三个容器 ID 不变，服务恢复健康，训练记录和模型文件仍可访问。
-- 旧的两个开发容器已停止但未删除；旧 MLflow 服务仍运行；/data/zjan 原目录保留。
+两个训练仓库的版本化内容仅包括 scripts/train.py、configs/train.json、README.md 和 Git 配置文件。YOLO 基础训练入口提供通用模型配置回调，不导入 MLflow；SWIFT 基础入口只负责调用训练框架，不处理平台报告逻辑。
 
-## 记录与边界
+平台 mlflow/ 集中维护实验记录适配器，compose.yaml 集中管理 MLflow 服务。统一命令为 scripts/train.sh。数据处理、评估和测试工具移至 tools/，示例配置移至 examples/，测试配置移至 tests/fixtures/，依赖清单集中在 docker/。
 
-详细日志：/data/ardic/logs/platform；迁移前平台记录：/data/ardic/logs/platform-history。
+数据库和产物继续位于 storage/outputs/mlflow，不将运行数据放入 Git。训练仓库的必要外部存储链接保留。
 
-本次执行的是基于已有验证镜像的 runtime 构建。docker/*.rebuild.Dockerfile 提供完整重建配方，但未实际全量构建验证。没有运行大模型正式训练或主机重启测试。GPU 分配不是跨项目独占锁。
+## 验证结果
 
-YOLO 本次运行已记录 Git 提交号。SWIFT 镜像 Git 与仓库提交可读取，但原生训练集成未自动保存提交号标签；这部分实验追溯仍可后续完善。
+- 迁移后的 7 项数据处理与指标单元测试全部通过。
+- 统一 YOLO 入口帮助命令、SWIFT 配置 dry-run 通过。
+- YOLO 一轮合成训练完成，MLflow run 1ea0788eb1eb412493c678b9e7d827a7，FINISHED，14 个指标。
+- SWIFT 三步 QLoRA 训练完成，run ea69d79964ff493fa7c69778b2874616，FINISHED，15 个指标。
+- 两次运行均记录训练仓库 Git 提交号和平台 Git 提交号；SWIFT 原先缺少提交号的问题已修复。
+- 新 YOLO best.pt 下载通过，SWIFT adapter checkpoint 存在，历史 MLflow 模型仍可下载。
+- 两个开发容器及 MLflow 服务均健康，两个训练仓库工作区干净。
 
-旧服务与新服务从迁移时点起独立写入，不自动双向同步。旧 YOLO SQLite 数据保存为 storage/outputs/yolo-legacy-tracking，未合并到共享 MLflow。原目录中的 .venv、tmp 等临时环境未搬入新代码仓，仍留在原位置。
+## 空目录清理
+
+只用空目录删除操作清理以下 5 项，没有删除非空目录或训练数据：
+
+- repositories/ardic-yolo-training/mlruns
+- logs/yolo/training
+- storage/outputs/yolo/predict/synthetic-predict/labels
+- storage/outputs/yolo/train/ardic-v1-001/weights
+- storage/outputs/yolo/evaluate/synthetic-test-interrupted
+
+详细记录在 /data/ardic/logs/platform/lean-final-validation.json、lean-yolo-training.log、lean-swift-training.log 和 empty-directories-removed.txt。
+
+## 验证边界
+
+本次为合成小规模训练，不代表正式模型质量。完整从零镜像重建未执行。旧 /data/zjan 数据与旧容器继续保留。部分迁移的历史辅助工具保留原使用假设，运行前需检查参数并指定新输出目录。
