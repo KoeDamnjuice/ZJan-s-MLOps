@@ -1,0 +1,3 @@
+FROM ardic-defect-training:before-sqlalchemy-fix
+RUN pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple SQLAlchemy==2.0.43 && pip check
+COPY requirements.txt /tmp/requirements.txt

@@ -1,51 +1,67 @@
 # ARDIC MLOps Platform
 
-服务器：10.199.226.22；目录：/data/zjan/ardic-mlops-platform。
+统一入口：/data/ardic/repositories/ardic-mlops-platform。
 
-Compose 管理两个长期运行、依赖隔离的开发容器。YOLO 默认使用物理 GPU 0，MS-SWIFT 默认使用物理 GPU 1；各容器内部均使用 cuda:0。GPU 分配不是主机级独占锁，启动正式训练前仍需检查 nvidia-smi。
+## 目录与职责
 
-代码、数据、缓存、训练输出通过 bind mount 保存在原有仓库目录。容器内临时 pip 安装不会在重建后保留，应将依赖变更固化到新镜像。实际部署 .env 使用现有镜像的完整 ID，避免同名标签变动。
-
-## 日常使用
-
-```bash
-cd /data/zjan/ardic-mlops-platform
-bash scripts/compose.sh up -d --no-recreate --pull never
-bash scripts/compose.sh ps
-bash scripts/enter.sh yolo
-# 容器内：python scripts/train.py --config configs/train.json --name 唯一训练名称
-exit
-bash scripts/enter.sh swift
-# 容器内：python scripts/train.py configs/qwen25-7b-lora.json --mlflow
+```
+/data/ardic/
+├── repositories/
+│   ├── ardic-mlops-platform/   # 所有 Dockerfile、Compose、依赖快照及管理脚本
+│   ├── ardic-yolo-training/   # YOLO 训练代码、配置、测试
+│   └── ardic-swift-training/  # SWIFT 训练代码、配置、测试
+├── storage/
+│   ├── datasets/{yolo,swift}/
+│   ├── models/{yolo,swift,cache}/
+│   └── outputs/{yolo,swift,mlflow,yolo-legacy-tracking}/
+└── logs/
 ```
 
-正式训练前检查模型、数据路径、输出目录及 GPU 使用情况。默认 SWIFT 为单卡，NPROC_PER_NODE=1。修改 GPU 分配需要确认无训练运行后再重建对应开发容器；现有历史容器不属于本项目。
+代码以 bind mount 挂入容器 /workspace；镜像构建上下文仅为平台仓库，不读取训练仓库。训练仓库中的 data、runs、weights/artifacts、cache、logs 链接至共享存储对应目录，兼容现有配置。绝对链接以 /data/ardic 为部署根；若更换根目录，需同时更新链接与 .env，不能只改 ARDIC_ROOT。
+
+## 操作
+
+```bash
+cd /data/ardic/repositories/ardic-mlops-platform
+bash scripts/start.sh
+bash scripts/status.sh
+bash scripts/enter.sh yolo
+# python scripts/train.py --config configs/train.json --name 唯一名称
+exit
+bash scripts/enter.sh swift
+# python scripts/train.py configs/qwen25-7b-lora.json --mlflow
+exit
+bash scripts/verify.sh
+# 确认无训练后才停止：
+bash scripts/stop.sh
+```
+
+默认 YOLO 使用物理 GPU 0、SWIFT 使用物理 GPU 1，容器内各为 cuda:0；SWIFT NPROC_PER_NODE=1。分配不是主机级独占锁。start.sh 不自动重建容器，镜像/配置变更后需在训练结束时显式维护。
+
+## 镜像与依赖
+
+docker/yolo.Dockerfile、docker/swift.Dockerfile 是镜像唯一活动配方；docker/*requirements.txt、docker/swift-constraints.txt 固化环境输入。训练仓库 requirements.txt 描述代码依赖，升级依赖时同步更新平台快照并构建验证。
+
+`bash scripts/build.sh runtime` 基于已验证的现有镜像构建开发镜像，实际基础镜像 ID 固定在 .env；SWIFT 增加 Git，YOLO 清空旧镜像附带的训练源码。`bash scripts/build.sh rebuild` 使用 docker/*.rebuild.Dockerfile 从 PyTorch 基础镜像安装环境，不依赖训练仓库；此全量配方本轮未执行，构建依赖镜像源、APT 与 Python 包源可用。构建前备份当前标签或改用新标签，避免覆盖生产环境引用。
+
+服务器未安装 buildx，build.sh 使用已有 Docker classic builder。Compose 插件保存在本仓库 .docker-tools，compose.sh 自动使用它。docker/legacy 保存迁移前配方供审计，不用于新环境运行。
 
 ## MLflow
 
-复用现有 ms-swift-mlflow，使用外部网络 ms-swift-tracking，容器内地址 http://ms-swift-mlflow:5000。现有 MLflow 服务生命周期仍由原目录脚本管理；本 Compose 不停止、不重建该服务。
+Compose 同时管理 mlflow 服务。数据库和产物在 storage/outputs/mlflow，数据库由原服务在线一致性备份复制；历史共享实验与产物保留。新环境地址 http://mlflow:5000，主机仅监听 127.0.0.1:15052。
 
-主机端服务仅监听 127.0.0.1:5000。在本机使用 SSH 转发后访问 http://localhost:15000：
-
+本机访问：
 ```bash
-ssh -N -L 15000:127.0.0.1:5000 zjan@10.199.226.22
+ssh -N -L 15000:127.0.0.1:15052 zjan@10.199.226.22
 ```
+然后打开 http://localhost:15000。YOLO 使用 ardic-defect-detection，SWIFT 使用 ardic-swift-training，连通性测试使用 ardic-platform-validation。
 
-原 YOLO MLflow UI 及数据库继续保留，历史实验没有迁移。新 YOLO 实验 ardic-defect-detection 预先使用共享服务默认 artifact proxy 创建，避免原代码创建仅容器可见的 file:// 产物路径。SWIFT 使用 ardic-swift-training 实验，启动时需 --mlflow。
+原 /data/zjan 数据、容器和旧 MLflow 服务保留。新旧服务自迁移后独立，旧服务后来新增的实验不会自动同步。旧 YOLO SQLite 历史数据单独保存在 yolo-legacy-tracking，未合并到共享服务。
 
-## 验证
+## 保留与回退
 
-```bash
-bash scripts/compose.sh exec -T yolo-dev python -m pip check
-bash scripts/compose.sh exec -T swift-dev python -m pip check
-bash scripts/compose.sh exec -T yolo-dev python /platform/scripts/verify.py yolo
-bash scripts/compose.sh exec -T swift-dev python /platform/scripts/verify.py swift
-```
+迁移完成后旧的两个开发容器停止但不删除，旧 MLflow 保持运行。回退前先停止新环境，随后在旧 /data/zjan/ardic-mlops-platform 执行原启动命令。回退不会自动同步新训练产物，需按需复制，禁止以旧数据覆盖新数据。
 
-验证包含 CUDA 三步优化、MLflow 指标写入与读取、产物上传与下载；测试运行保留在 ardic-platform-validation。实际训练验证记录见 reports/。测试不代表生产数据上的模型质量。
+start.sh 会校验或建立存储兼容链接，遇到已有的非链接目录会停止，不会覆盖数据。
 
-Compose 程序从已存在的 YOLO .docker-tools 复制到本项目，不修改系统安装。重建环境时需恢复相同程序或安装兼容 Docker Compose，并恢复所需镜像、外部网络与 MLflow 服务。镜像构建配方仍在各训练目录；本次复用已验证环境，不宣称可从零离线重建。
-
-禁止使用清理、卷删除或强制重建命令处理历史容器和数据。临时停用本项目可用 bash scripts/compose.sh stop；请先确认没有训练任务。
-
-SSH 私钥和 passphrase 不进入仓库。YOLO 原有配置修改保留；MS-SWIFT 原目录未初始化 Git，本项目不会替它初始化。
+日志与验证记录放入 /data/ardic/logs/platform，历史记录在 logs/platform-history；Docker 服务日志通过 bash scripts/compose.sh logs 查看。SSH 私钥和 passphrase 不写入配置或日志。

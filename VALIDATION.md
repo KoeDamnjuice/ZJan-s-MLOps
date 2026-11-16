@@ -1,28 +1,28 @@
-# 部署验证记录
+# /data/ardic 架构迁移验证
 
-2026-11-16（日本时间）。目标服务器 10.199.226.22，主仓库 /data/zjan/ardic-mlops-platform。
+日期：2026-11-16（日本时间）。服务器：10.199.226.22。
 
-## 已确认
+## 已完成
 
-- Docker Engine 29.1.3；复用已有项目内 Compose，不改系统安装。
-- 两张 NVIDIA H20；驱动 580.159.03；检查时无现有 GPU 训练进程。
-- yolo-dev 与 swift-dev 均运行且 healthy；分别分配物理 GPU 0 / 1，容器内各可见一张卡。
-- 两个容器的原仓库 bind mount 可用；以 UID 1002 / GID 1003 执行；主仓库只读挂载为 /platform。
-- YOLO：PyTorch 2.6.0+cu124；SWIFT：PyTorch 2.10.0+cu128；两者 pip check 通过。
-- 两个容器的 GPU 三步优化、MLflow 指标写入与读取、产物上传与下载均通过。
-- YOLO 原训练入口完成一轮合成数据训练和验证，产出 best.pt、last.pt，MLflow run：5a823856a09740379125af446c1cdfa3。
-- SWIFT 原训练入口完成三步 QLoRA 训练、评估和 checkpoint 保存，MLflow run：2cfd4fc601b143bea2d24159a4af1b6d。
-- 原有六个容器全部保留；两个原 MLflow 服务持续运行。YOLO 原 configs/classes.json、configs/train.json 修改保留，未改训练源文件。
+- 三个仓库位于 /data/ardic/repositories：ardic-mlops-platform、ardic-yolo-training、ardic-swift-training。
+- 数据、模型、输出分别集中在 storage/datasets、storage/models、storage/outputs，日志集中在 logs。原有相对路径通过兼容链接继续可用。
+- Dockerfile、Compose、依赖构建快照、构建及启停脚本全部归平台仓库。两个训练仓库没有活动 Docker 配置，也没有容器管理脚本。
+- 已构建 ardic/yolo-dev:20261116、ardic/swift-dev:20261116。运行镜像不复制训练代码，代码由 bind mount 提供。SWIFT 镜像已安装 Git，SWIFT 代码已初始化 Git。
+- Compose 管理 mlflow、yolo-dev、swift-dev 三个服务；都健康。YOLO 使用物理 GPU 0，SWIFT 使用物理 GPU 1。
+- 1,037 个数据、模型、输出和历史 MLflow 产物文件 SHA-256 校验一致；YOLO 原用户配置内容一致；迁移数据库 integrity_check 通过。
+- 两个容器的 pip check、Git 版本读取、GPU 三步优化、MLflow 指标读写与产物往返通过。
+- YOLO 原训练入口完成一轮合成训练：run a414e9dc93b241c5ba3ba4b069ebbed7，14 个指标，FINISHED；best.pt 已下载验证。
+- SWIFT 原入口完成三步 QLoRA：run 99b1dd9029064b598e492d304c2815fa，15 个指标，FINISHED；checkpoint-3/adapter_model.safetensors 已验证。
+- 新服务可下载迁移前的 YOLO best.pt，证明历史 MLflow 产物路径仍有效。
+- 实际执行 stop.sh / start.sh 后三个容器 ID 不变，服务恢复健康，训练记录和模型文件仍可访问。
+- 旧的两个开发容器已停止但未删除；旧 MLflow 服务仍运行；/data/zjan 原目录保留。
 
-## 新增测试产物
+## 记录与边界
 
-- YOLO：/data/zjan/ardic-yolo-training/runs/train/platform-smoke-205f0b906090
-- SWIFT：/data/zjan/ms-swift-training/runs/platform-smoke-fabba2b782ee
-- 主仓库 reports/：连通性验证日志、训练日志、容器前后清单。
-- MLflow：ardic-platform-validation（连通性），ardic-defect-detection（YOLO），ardic-swift-training（SWIFT）。
+详细日志：/data/ardic/logs/platform；迁移前平台记录：/data/ardic/logs/platform-history。
 
-## 边界与后续工作
+本次执行的是基于已有验证镜像的 runtime 构建。docker/*.rebuild.Dockerfile 提供完整重建配方，但未实际全量构建验证。没有运行大模型正式训练或主机重启测试。GPU 分配不是跨项目独占锁。
 
-本轮是基础环境和训练流程验证，不是生产数据上的训练质量验证。历史 MLflow 实验未迁移，原服务由原脚本管理。SWIFT 目录尚无 Git，镜像内也缺少 Git，因此无法自动捕获提交号；训练和实验记录已验证可用。本轮没有训练大型正式模型、执行多卡训练或验证主机重启。容器设有 unless-stopped 重启策略，持久化内容存放在宿主机 bind mount。
+YOLO 本次运行已记录 Git 提交号。SWIFT 镜像 Git 与仓库提交可读取，但原生训练集成未自动保存提交号标签；这部分实验追溯仍可后续完善。
 
-参考：[Docker Compose GPU 配置](https://docs.docker.com/compose/how-tos/gpu-support/)；[MLflow Artifact Stores](https://www.mlflow.org/docs/latest/self-hosting/architecture/artifact-store/)。
+旧服务与新服务从迁移时点起独立写入，不自动双向同步。旧 YOLO SQLite 数据保存为 storage/outputs/yolo-legacy-tracking，未合并到共享 MLflow。原目录中的 .venv、tmp 等临时环境未搬入新代码仓，仍留在原位置。

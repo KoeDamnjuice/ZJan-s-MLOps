@@ -1,0 +1,4 @@
+*
+!docker/
+!docker/*.txt
+!docker/*.Dockerfile

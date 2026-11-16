@@ -1,38 +1,73 @@
-name: ardic-mlops-platform
+name: ardic-mlops
 x-dev: &dev
   init: true
   restart: unless-stopped
   user: "${LOCAL_UID:?}:${LOCAL_GID:?}"
   working_dir: /workspace
-  command: ["sleep", "infinity"]
+  command: [sleep, infinity]
   stdin_open: true
   tty: true
-  networks: [tracking]
+  depends_on:
+    mlflow: {condition: service_healthy}
   healthcheck:
-    test: ["CMD", "python", "-c", "import os; assert os.path.isfile('/workspace/scripts/train.py')"]
+    test: [CMD, python, -c, "import os; assert os.path.isfile('/workspace/scripts/train.py')"]
     interval: 30s
     timeout: 10s
     retries: 3
 services:
+  mlflow:
+    image: ${SWIFT_IMAGE:?}
+    init: true
+    restart: unless-stopped
+    user: "${LOCAL_UID:?}:${LOCAL_GID:?}"
+    environment: {HOME: /tmp, USER: zjan, LOGNAME: zjan}
+    ports: ["127.0.0.1:${MLFLOW_PORT:-15052}:5000"]
+    volumes:
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/storage/outputs/mlflow
+        target: /mlflow
+        bind: {create_host_path: false}
+    command: [mlflow, server, --host, 0.0.0.0, --port, "5000", --workers, "1", --backend-store-uri, "sqlite:////mlflow/mlflow.db", --artifacts-destination, /mlflow/artifacts, --allowed-hosts, "localhost:*,127.0.0.1:*,mlflow:*"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=5)"]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+      start_period: 15s
   yolo-dev:
     <<: *dev
     image: ${YOLO_IMAGE:?}
+    build:
+      context: .
+      dockerfile: docker/yolo.Dockerfile
+      target: runtime
+      args:
+        RUNTIME_IMAGE: ${YOLO_RUNTIME_IMAGE:?}
     shm_size: 4gb
     environment:
-      HOME: /workspace/cache
-      USER: zjan
-      LOGNAME: zjan
-      YOLO_CONFIG_DIR: /workspace/cache/ultralytics
-      MPLCONFIGDIR: /workspace/cache/matplotlib
-      MLFLOW_TRACKING_URI: http://ms-swift-mlflow:5000
+      HOME: "/workspace/cache"
+      USER: "zjan"
+      LOGNAME: "zjan"
+      MLFLOW_TRACKING_URI: "http://mlflow:5000"
+      YOLO_CONFIG_DIR: "/workspace/cache/ultralytics"
+      MPLCONFIGDIR: "/workspace/cache/matplotlib"
     volumes:
       - type: bind
-        source: /data/zjan/ardic-yolo-training
+        source: ${ARDIC_ROOT:-/data/ardic}/repositories/ardic-yolo-training
         target: /workspace
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/storage
+        target: ${ARDIC_ROOT:-/data/ardic}/storage
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/logs
+        target: ${ARDIC_ROOT:-/data/ardic}/logs
         bind: {create_host_path: false}
       - type: bind
         source: .
         target: /platform
+        bind: {create_host_path: false}
         read_only: true
     deploy:
       resources:
@@ -44,37 +79,52 @@ services:
   swift-dev:
     <<: *dev
     image: ${SWIFT_IMAGE:?}
+    build:
+      context: .
+      dockerfile: docker/swift.Dockerfile
+      target: runtime
+      args:
+        RUNTIME_IMAGE: ${SWIFT_RUNTIME_IMAGE:?}
     shm_size: 16gb
-    ulimits:
-      memlock: -1
-      stack: 67108864
     environment:
-      HOME: /workspace/cache/home
-      USER: zjan
-      LOGNAME: zjan
-      HF_HOME: /workspace/cache/huggingface
-      MODELSCOPE_CACHE: /workspace/cache/modelscope
-      TORCH_HOME: /workspace/cache/torch
-      TRITON_CACHE_DIR: /workspace/cache/triton
-      TORCH_EXTENSIONS_DIR: /workspace/cache/extensions
-      TORCHINDUCTOR_CACHE_DIR: /workspace/cache/inductor
+      HOME: "/workspace/cache/home"
+      USER: "zjan"
+      LOGNAME: "zjan"
+      MLFLOW_TRACKING_URI: "http://mlflow:5000"
+      HF_HOME: "/workspace/cache/huggingface"
+      MODELSCOPE_CACHE: "/workspace/cache/modelscope"
+      TORCH_HOME: "/workspace/cache/torch"
+      TRITON_CACHE_DIR: "/workspace/cache/triton"
+      TORCH_EXTENSIONS_DIR: "/workspace/cache/extensions"
+      TORCHINDUCTOR_CACHE_DIR: "/workspace/cache/inductor"
       TOKENIZERS_PARALLELISM: "false"
       NPROC_PER_NODE: "1"
       NNODES: "1"
       NODE_RANK: "0"
-      MASTER_ADDR: 127.0.0.1
+      MASTER_ADDR: "127.0.0.1"
       MASTER_PORT: "29521"
-      MLFLOW_TRACKING_URI: http://ms-swift-mlflow:5000
-      MLFLOW_EXPERIMENT_NAME: ardic-swift-training
+      MLFLOW_EXPERIMENT_NAME: "ardic-swift-training"
       HF_MLFLOW_LOG_ARTIFACTS: "0"
+    ulimits:
+      memlock: -1
+      stack: 67108864
     volumes:
       - type: bind
-        source: /data/zjan/ms-swift-training
+        source: ${ARDIC_ROOT:-/data/ardic}/repositories/ardic-swift-training
         target: /workspace
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/storage
+        target: ${ARDIC_ROOT:-/data/ardic}/storage
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/logs
+        target: ${ARDIC_ROOT:-/data/ardic}/logs
         bind: {create_host_path: false}
       - type: bind
         source: .
         target: /platform
+        bind: {create_host_path: false}
         read_only: true
     deploy:
       resources:
@@ -83,7 +133,3 @@ services:
             - driver: nvidia
               device_ids: ["${SWIFT_GPU_ID:-1}"]
               capabilities: [gpu]
-networks:
-  tracking:
-    external: true
-    name: ms-swift-tracking

@@ -1,0 +1,31 @@
+name: ardic-defect-training
+services:
+  trainer:
+    build: .
+    image: ardic-defect-training:torch2.6.0-yolo8.3.203
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    working_dir: /workspace
+    environment:
+      HOME: /workspace/cache
+      MLFLOW_TRACKING_URI: sqlite:////workspace/tracking/mlflow.db
+      YOLO_CONFIG_DIR: /workspace/cache/ultralytics
+    volumes:
+      - .:/workspace
+    shm_size: 4gb
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:?Set GPU_ID in .env after checking GPU usage}"]
+              capabilities: [gpu]
+  mlflow-ui:
+    image: ardic-defect-training:torch2.6.0-yolo8.3.203
+    profiles: [ui]
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+    ports:
+      - "127.0.0.1:${MLFLOW_UI_PORT:-15051}:5000"
+    command: [mlflow, ui, --backend-store-uri, "sqlite:////workspace/tracking/mlflow.db", --host, "0.0.0.0", --port, "5000"]
