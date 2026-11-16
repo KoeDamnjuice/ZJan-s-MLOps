@@ -45,6 +45,72 @@ bash scripts/stop.sh
 
 默认 YOLO 分配物理 GPU 0、SWIFT 分配物理 GPU 1；容器内各使用 cuda:0，SWIFT 默认单卡。GPU 分配不是全局独占锁。start.sh 不自动重建现有容器，并校验必要的存储链接。
 
+## YOLO 数据转换（Labelme → YOLO 检测）
+
+以下命令在服务器上执行。转换脚本位于平台仓库 `tools/yolo/scripts/prepare_data.py`，使用 YOLO 开发容器中的依赖。
+
+### 1. 准备图片与标注
+
+将原始图片和 Labelme JSON 放到 `/data/ardic/storage/datasets/yolo/raw/`，允许包含子目录：
+
+```text
+raw/
+├── image001.jpg
+├── image001.json
+├── image002.jpg
+└── image002.json
+```
+
+每个 JSON 的 `imagePath` 须指向原始数据目录内的实际图片，尺寸须与图片一致；只有内嵌图片的 JSON 需先导出图片。至少需要 3 张标注图片。支持 rectangle 和 polygon，polygon 会转换为外接检测框，不生成分割标签。重复图片内容、未知类别和越界坐标会报错。
+
+### 2. 核对类别表
+
+编辑 `/data/ardic/repositories/ardic-mlops-platform/examples/yolo/classes.json`。文件内容为类别名称数组，名称须与 Labelme 标注完全一致；数组顺序对应从 0 开始的类别编号。已有数据版本使用后不要随意调整类别顺序；类别变化应建立新数据版本。
+
+### 3. 执行转换
+
+```bash
+cd /data/ardic/repositories/ardic-mlops-platform
+bash scripts/start.sh
+
+bash scripts/compose.sh exec -T yolo-dev \
+  python /platform/tools/yolo/scripts/prepare_data.py \
+  --source /data/ardic/storage/datasets/yolo/raw \
+  --output /data/ardic/storage/datasets/yolo/processed/v2 \
+  --classes /platform/examples/yolo/classes.json \
+  --ratios 0.8 0.1 0.1 \
+  --seed 20261110
+```
+
+`v2` 是示例版本号，输出目录必须尚不存在，脚本不会覆盖已有版本。转换会复制图片，原始图片与标注保持不变。必须显式传入 `--classes`，因为脚本原默认路径 `configs/classes.json` 已不在精简后的训练仓库中。
+
+脚本按图片以可复现方式划分 train/val/test，目标比例为 80%/10%/10%，小样本时会取整。生成：
+
+```text
+processed/v2/
+├── images/{train,val,test}/
+├── labels/{train,val,test}/
+├── data.yaml
+└── manifest.json
+```
+
+检查终端输出的各集合图片数、负样本数和类别目标数。如果提示某集合缺少类别，先检查分布再训练。同一设备或同一采集批次的相关图片可能被分到不同集合；当前脚本没有按设备或批次分组的参数，有分组隔离要求时应先调整划分方案。
+
+### 4. 接入训练
+
+在 `/data/ardic/repositories/ardic-yolo-training/configs/train.json` 中，将 `data` 字段改为：
+
+```json
+"data": "/data/ardic/storage/datasets/yolo/processed/v2/data.yaml"
+```
+
+保留其他配置字段，并确认模型路径有效。`manifest.json` 需与 `data.yaml` 保存在同一数据版本目录，平台会将其记录到 MLflow。然后从平台仓库启动训练，使用未使用过的训练名称：
+
+```bash
+cd /data/ardic/repositories/ardic-mlops-platform
+bash scripts/train.sh yolo configs/train.json --name ardic-v2-001
+```
+
 ## MLflow
 
 MLflow 服务定义在本仓库 compose.yaml，由 start.sh/stop.sh 统一管理。mlflow/ 中的适配器负责指标、产物和 Git 提交号，基础训练仓库不导入 MLflow。
