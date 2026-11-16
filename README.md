@@ -1,67 +1,73 @@
 # ARDIC MLOps Platform
 
-统一入口：/data/ardic/repositories/ardic-mlops-platform。
+统一入口：`/data/ardic/repositories/ardic-mlops-platform`。
 
-## 目录与职责
+## 仓库分工
 
 ```
-/data/ardic/
-├── repositories/
-│   ├── ardic-mlops-platform/   # 所有 Dockerfile、Compose、依赖快照及管理脚本
-│   ├── ardic-yolo-training/   # YOLO 训练代码、配置、测试
-│   └── ardic-swift-training/  # SWIFT 训练代码、配置、测试
-├── storage/
-│   ├── datasets/{yolo,swift}/
-│   ├── models/{yolo,swift,cache}/
-│   └── outputs/{yolo,swift,mlflow,yolo-legacy-tracking}/
-└── logs/
+ardic-mlops-platform/
+├── compose.yaml          # MLflow 与两个开发容器
+├── docker/               # 镜像、依赖与历史配方
+├── mlflow/               # 服务说明、YOLO/SWIFT 实验记录适配器
+├── scripts/              # 启停、状态、进入容器、统一训练入口
+├── tools/                # 数据处理、评估和验证工具
+├── examples/             # 示例配置、类别表
+└── tests/fixtures/       # 冒烟测试配置
+
+ardic-yolo-training/      ardic-swift-training/
+├── scripts/train.py     ├── scripts/train.py
+├── configs/train.json   ├── configs/train.json
+└── README.md            └── README.md
 ```
 
-代码以 bind mount 挂入容器 /workspace；镜像构建上下文仅为平台仓库，不读取训练仓库。训练仓库中的 data、runs、weights/artifacts、cache、logs 链接至共享存储对应目录，兼容现有配置。绝对链接以 /data/ardic 为部署根；若更换根目录，需同时更新链接与 .env，不能只改 ARDIC_ROOT。
+训练仓库另外保留 Git 元数据和必要的外部存储链接；不保存 Docker 配置、MLflow 实现、环境依赖清单或辅助脚本。基础训练脚本可以独立运行，平台通过调用它们添加实验记录。
 
-## 操作
+共享数据位于 `/data/ardic/storage/datasets`，模型与缓存位于 `storage/models`，训练输出和 MLflow 数据位于 `storage/outputs`，日志位于 `/data/ardic/logs`。仓库中的 data、weights/artifacts、runs、cache 为兼容链接，不是数据副本。删除链接不会删除其目标数据，但运行训练需要这些路径。
+
+## 日常操作
 
 ```bash
 cd /data/ardic/repositories/ardic-mlops-platform
 bash scripts/start.sh
 bash scripts/status.sh
+
+# 配置路径相对于对应训练仓库；启动前确认数据、模型及唯一输出目录。
+bash scripts/train.sh yolo configs/train.json --name 新的训练名称
+bash scripts/train.sh swift configs/train.json
+
+# 或进入容器，直接执行基础脚本；直接运行不会自动启用平台 MLflow。
 bash scripts/enter.sh yolo
-# python scripts/train.py --config configs/train.json --name 唯一名称
-exit
 bash scripts/enter.sh swift
-# python scripts/train.py configs/qwen25-7b-lora.json --mlflow
-exit
-bash scripts/verify.sh
-# 确认无训练后才停止：
+
+# 无训练运行时停止本项目，不删除容器或数据。
 bash scripts/stop.sh
 ```
 
-默认 YOLO 使用物理 GPU 0、SWIFT 使用物理 GPU 1，容器内各为 cuda:0；SWIFT NPROC_PER_NODE=1。分配不是主机级独占锁。start.sh 不自动重建容器，镜像/配置变更后需在训练结束时显式维护。
-
-## 镜像与依赖
-
-docker/yolo.Dockerfile、docker/swift.Dockerfile 是镜像唯一活动配方；docker/*requirements.txt、docker/swift-constraints.txt 固化环境输入。训练仓库 requirements.txt 描述代码依赖，升级依赖时同步更新平台快照并构建验证。
-
-`bash scripts/build.sh runtime` 基于已验证的现有镜像构建开发镜像，实际基础镜像 ID 固定在 .env；SWIFT 增加 Git，YOLO 清空旧镜像附带的训练源码。`bash scripts/build.sh rebuild` 使用 docker/*.rebuild.Dockerfile 从 PyTorch 基础镜像安装环境，不依赖训练仓库；此全量配方本轮未执行，构建依赖镜像源、APT 与 Python 包源可用。构建前备份当前标签或改用新标签，避免覆盖生产环境引用。
-
-服务器未安装 buildx，build.sh 使用已有 Docker classic builder。Compose 插件保存在本仓库 .docker-tools，compose.sh 自动使用它。docker/legacy 保存迁移前配方供审计，不用于新环境运行。
+默认 YOLO 分配物理 GPU 0、SWIFT 分配物理 GPU 1；容器内各使用 cuda:0，SWIFT 默认单卡。GPU 分配不是全局独占锁。start.sh 不自动重建现有容器，并校验必要的存储链接。
 
 ## MLflow
 
-Compose 同时管理 mlflow 服务。数据库和产物在 storage/outputs/mlflow，数据库由原服务在线一致性备份复制；历史共享实验与产物保留。新环境地址 http://mlflow:5000，主机仅监听 127.0.0.1:15052。
+MLflow 服务定义在本仓库 compose.yaml，由 start.sh/stop.sh 统一管理。mlflow/ 中的适配器负责指标、产物和 Git 提交号，基础训练仓库不导入 MLflow。
 
-本机访问：
+数据库与产物放在 `/data/ardic/storage/outputs/mlflow`，不提交到 Git。容器内使用 http://mlflow:5000，宿主机监听 127.0.0.1:15052。本机访问：
+
 ```bash
 ssh -N -L 15000:127.0.0.1:15052 zjan@10.199.226.22
 ```
-然后打开 http://localhost:15000。YOLO 使用 ardic-defect-detection，SWIFT 使用 ardic-swift-training，连通性测试使用 ardic-platform-validation。
 
-原 /data/zjan 数据、容器和旧 MLflow 服务保留。新旧服务自迁移后独立，旧服务后来新增的实验不会自动同步。旧 YOLO SQLite 历史数据单独保存在 yolo-legacy-tracking，未合并到共享服务。
+打开 http://localhost:15000。YOLO 实验为 ardic-defect-detection，SWIFT 为 ardic-swift-training。
 
-## 保留与回退
+## 构建与验证
 
-迁移完成后旧的两个开发容器停止但不删除，旧 MLflow 保持运行。回退前先停止新环境，随后在旧 /data/zjan/ardic-mlops-platform 执行原启动命令。回退不会自动同步新训练产物，需按需复制，禁止以旧数据覆盖新数据。
+```bash
+bash scripts/build.sh runtime
+bash scripts/verify.sh
+bash scripts/compose.sh exec -T yolo-dev python /platform/scripts/train_smoke.py yolo
+bash scripts/compose.sh exec -T swift-dev python /platform/scripts/train_smoke.py swift
+```
 
-start.sh 会校验或建立存储兼容链接，遇到已有的非链接目录会停止，不会覆盖数据。
+runtime 构建复用 .env 中固定的已有镜像。完整安装配方为 docker/*.rebuild.Dockerfile，可用 `bash scripts/build.sh rebuild` 执行；本轮未验证从零完整重建。所有构建输入都在平台仓库，镜像不复制训练代码，代码通过 bind mount 提供。服务器使用项目内 Compose 插件与 classic builder。
 
-日志与验证记录放入 /data/ardic/logs/platform，历史记录在 logs/platform-history；Docker 服务日志通过 bash scripts/compose.sh logs 查看。SSH 私钥和 passphrase 不写入配置或日志。
+tools/ 是从训练仓库集中迁入的辅助工具。部分历史工具会生成数据或配置，应先检查参数并选择新路径。测试配置在 tests/fixtures，正式模型示例在 examples。依赖升级统一修改 docker/ 下的清单。
+
+旧 `/data/zjan` 内容保留，旧开发容器停止但未删除；旧 MLflow 独立运行，新旧服务不会自动同步。历史 YOLO SQLite 数据单独保留在 storage/outputs/yolo-legacy-tracking。运行日志与验证记录放在 logs/platform。无用空目录已经清理，必要挂载目录和所有非空训练数据保留。

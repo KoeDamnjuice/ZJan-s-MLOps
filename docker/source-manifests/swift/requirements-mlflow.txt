@@ -1,0 +1,5 @@
+mlflow==3.18.0
+ms-swift==4.6.0
+transformers==5.19.0
+peft==0.20.0
+deepspeed==0.19.9

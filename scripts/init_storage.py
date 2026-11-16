@@ -8,10 +8,9 @@ for service in ('yolo','swift'):
     assert (repo/'scripts/train.py').is_file(), f'Missing training checkout: {repo}'
     paths={'data':root/'storage/datasets'/service,
            'runs':root/'storage/outputs'/service,
-           'cache':root/'storage/models/cache'/service,
-           'logs':root/'logs'/service/'training'}
+           'cache':root/'storage/models/cache'/service}
     if service=='yolo':
-        paths.update(weights=root/'storage/models/yolo',tracking=root/'storage/outputs/yolo-legacy-tracking')
+        paths.update(weights=root/'storage/models/yolo')
     else:
         paths['artifacts']=root/'storage/models/swift'
     for name,target in paths.items():
