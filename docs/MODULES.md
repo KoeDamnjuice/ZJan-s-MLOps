@@ -134,3 +134,7 @@ YOLO 当前全部受支持的运行参数显式列在 configs/modules/yolo.json 
 ## 数据转换模块代码归属
 
 转换实现及单元测试位于独立仓库 ardic-data-transference。平台固定调度 data-dev 容器内的 scripts/prepare_data.py；该容器将独立仓库挂载到 /workspace，不分配 GPU。运行配置仍集中于平台，未复制到模块仓库。
+
+## 类别表归属
+
+类别表属于数据集元数据，不放在平台代码仓库。当前 data.json 显式引用 /data/ardic/storage/datasets/yolo/metadata/v3/classes.json；classes 为必填参数，没有共享默认类别表。转换输出仍为 processed/v3，不能提前创建该输出目录。不同数据版本分别维护类别名称及顺序。

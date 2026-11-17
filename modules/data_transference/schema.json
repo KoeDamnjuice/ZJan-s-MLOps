@@ -32,8 +32,7 @@
           "type": "string",
           "title": "类别名称 JSON 文件",
           "minLength": 1,
-          "pattern": "^/",
-          "default": "/platform/examples/yolo/classes.json"
+          "pattern": "^/"
         },
         "seed": {
           "type": "integer",
@@ -60,7 +59,8 @@
       },
       "required": [
         "source",
-        "output"
+        "output",
+        "classes"
       ]
     },
     "runtime": {

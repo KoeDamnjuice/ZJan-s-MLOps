@@ -11,7 +11,7 @@ ardic-mlops-platform/
 ├── mlflow/               # 服务说明、YOLO/SWIFT 实验记录适配器
 ├── scripts/              # 启停、状态、进入容器、统一训练入口
 ├── tools/                # 数据处理、评估和验证工具
-├── examples/             # 示例配置、类别表
+├── examples/             # 示例配置
 └── tests/fixtures/       # 冒烟测试配置
 
 ardic-yolo-training/      ardic-swift-training/
@@ -90,7 +90,7 @@ raw/
 
 ### 2. 核对类别表
 
-编辑 `/data/ardic/repositories/ardic-mlops-platform/examples/yolo/classes.json`。文件内容为类别名称数组，名称须与 Labelme 标注完全一致；数组顺序对应从 0 开始的类别编号。已有数据版本使用后不要随意调整类别顺序；类别变化应建立新数据版本。
+编辑 `/data/ardic/storage/datasets/yolo/metadata/v3/classes.json`。类别表属于数据集版本元数据，平台只保存其路径。metadata/v3 与 processed/v3 分开存放，避免提前创建转换输出目录。文件内容为类别名称数组，名称须与 Labelme 标注完全一致；数组顺序对应从 0 开始的类别编号。已有数据版本使用后不要随意调整类别顺序；类别变化应建立新数据版本。
 
 ### 3. 执行转换
 
@@ -102,7 +102,7 @@ bash scripts/compose.sh exec -T data-dev \
   python scripts/prepare_data.py \
   --source /data/ardic/storage/datasets/yolo/raw \
   --output /data/ardic/storage/datasets/yolo/processed/v2 \
-  --classes /platform/examples/yolo/classes.json \
+  --classes /data/ardic/storage/datasets/yolo/metadata/v3/classes.json \
   --ratios 0.8 0.1 0.1 \
   --seed 20261110
 ```
