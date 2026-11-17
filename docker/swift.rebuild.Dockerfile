@@ -6,5 +6,7 @@ RUN /usr/bin/python -m pip uninstall -y --break-system-packages spin && python -
 ENV VIRTUAL_ENV=/opt/venv PATH="/opt/venv/bin:${PATH}"
 COPY docker/swift-requirements.txt docker/swift-mlflow-requirements.txt docker/swift-constraints.txt /opt/ardic/
 RUN python -m pip install --no-cache-dir --index-url ${PIP_INDEX_URL} -c /opt/ardic/swift-constraints.txt -r /opt/ardic/swift-requirements.txt -r /opt/ardic/swift-mlflow-requirements.txt && python -m pip check
+COPY runner/requirements.txt /opt/ardic/runner-requirements.txt
+RUN python -m pip install --no-cache-dir -r /opt/ardic/runner-requirements.txt && python -m pip check
 WORKDIR /workspace
 CMD ["sleep", "infinity"]

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "module": "swift",
+  "parameters": {
+    "model": "Qwen/Qwen2.5-7B-Instruct",
+    "dataset": [
+      "/data/ardic/storage/datasets/swift/train.jsonl"
+    ],
+    "val_dataset": [
+      "/data/ardic/storage/datasets/swift/val.jsonl"
+    ],
+    "output_dir": "/data/ardic/storage/outputs/swift/module-qwen25-v1"
+  }
+}

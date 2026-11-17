@@ -2,3 +2,5 @@
 !docker/
 !docker/*.txt
 !docker/*.Dockerfile
+!runner/
+!runner/requirements.txt

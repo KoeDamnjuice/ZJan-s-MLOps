@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "module": "yolo",
+  "parameters": {
+    "model": "/data/ardic/storage/models/yolo/yolo11n.pt",
+    "data": "/data/ardic/storage/datasets/yolo/processed/v2/data.yaml",
+    "name": "module-yolo-v1"
+  }
+}

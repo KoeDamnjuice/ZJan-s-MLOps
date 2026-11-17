@@ -24,7 +24,30 @@ ardic-yolo-training/      ardic-swift-training/
 
 共享数据位于 `/data/ardic/storage/datasets`，模型与缓存位于 `storage/models`，训练输出和 MLflow 数据位于 `storage/outputs`，日志位于 `/data/ardic/logs`。仓库中的 data、weights/artifacts、runs、cache 为兼容链接，不是数据副本。删除链接不会删除其目标数据，但运行训练需要这些路径。
 
-## 日常操作
+## 统一模块入口与 JSON 参数
+
+新增统一入口，代码层已可独立使用；本次不包含网页。
+
+```bash
+cd /data/ardic/repositories/ardic-mlops-platform
+bash scripts/start.sh
+bash run.sh --list
+bash run.sh data_transference configs/modules/data.json
+bash run.sh yolo configs/modules/yolo.json
+bash run.sh swift configs/modules/swift.json
+```
+
+运行前按实际数据、模型和新输出名称编辑 JSON。每个模块的字段定义在 `modules/<模块>/schema.json`，支持默认值、必填项、类型和范围检查。
+
+```bash
+bash run.sh yolo --schema
+bash run.sh yolo configs/modules/yolo.json --validate
+bash run.sh yolo configs/modules/yolo.json --dry-run
+```
+
+每次执行都会保存配置快照、日志和退出状态到 `/data/ardic/logs/platform/jobs/<run_id>/`。参数作为本次任务的进程上下文传入，不写入共享全局变量。详见 [模块参数与执行协议](docs/MODULES.md)。旧入口仍保留兼容。
+
+## 日常操作（原兼容入口）
 
 ```bash
 cd /data/ardic/repositories/ardic-mlops-platform
