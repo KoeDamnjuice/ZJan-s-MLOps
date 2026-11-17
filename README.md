@@ -295,3 +295,13 @@ bash scripts/verify.sh
 详细协议见 [模块与统一参数](docs/MODULES.md)。验证记录见 [模块接口验证](docs/MODULES_VALIDATION.md) 和 [SWIFT 模板验证](docs/SWIFT_PRESETS_VALIDATION.md)。
 
 业务工具的归属、旧脚本处理和独立运行验证见 [工具解耦审计](docs/TOOLS_DECOUPLING.md)。
+
+## ZJan's MLOps 网页工作台
+
+Web 提供真实模块选择、Schema 参数表单、JSON 编辑与导出、服务端校验、任务提交、状态与日志。通过 SSH 隧道访问 http://127.0.0.1:18780 。启动和接口说明见 [Web README](web/README.md)，验证结果见 [Web 验证记录](web/VALIDATION.md)。
+
+```bash
+ssh -N -L 18780:127.0.0.1:18780 zjan@10.199.226.22
+```
+
+网页复用既有 Runner，业务算法仍由独立模块提供。网页编辑不会覆盖 configs/modules 中的配置。

@@ -1,0 +1,209 @@
+"""Loopback-only MLOps UI/API. Dispatches the existing runner without shell input."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'runner'))
+from core import registry, schema, normalize, read_json
+JOBS = Path(os.environ.get('ARDIC_JOB_ROOT', '/data/ardic/logs/platform/jobs'))
+SUBMISSIONS = JOBS.parent / 'web-submissions'
+STATIC = Path(__file__).parent / 'static'
+ID = re.compile(r'^[A-Za-z0-9_-]{1,100}$')
+CONFIG_NAMES = {'data_transference': 'data', 'yolo': 'yolo', 'swift': 'swift'}
+
+
+def read(path, default=None):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, obj):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2))
+    tmp.replace(path)
+
+
+def tail(path, limit=65536):
+    try:
+        with path.open('rb') as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size-limit))
+            return stream.read().decode('utf-8', 'replace')
+    except OSError:
+        return ''
+
+
+def submission_state(folder):
+    state = read(folder/'status.json', {})
+    # The runner prints the authoritative job identity before executing Docker.
+    try:
+        with (folder/'launcher.log').open() as stream:
+            first = json.loads(stream.readline())
+        if ID.fullmatch(first.get('run_id', '')):
+            state['run_id'] = first['run_id']
+    except (OSError, ValueError):
+        pass
+    if state.get('state') in ('starting', 'running') and state.get('pid'):
+        try:
+            os.kill(state['pid'], 0)
+        except ProcessLookupError:
+            state.update(state='interrupted', error='任务控制进程已退出，请检查容器中的任务。')
+    return state
+
+
+def worker(key):
+    folder = SUBMISSIONS/key
+    state = read(folder/'status.json')
+    state.update(state='running', pid=os.getpid())
+    save(folder/'status.json', state)
+    request = read(folder/'request.json')
+    try:
+        with (folder/'launcher.log').open('w') as log:
+            result = subprocess.run([sys.executable, str(ROOT/'runner/cli.py'), request['module'], '-'],
+                                    input=json.dumps(request), text=True, stdout=log, stderr=subprocess.STDOUT,
+                                    cwd=ROOT)
+        state.update(state='succeeded' if result.returncode == 0 else 'failed', exit_code=result.returncode)
+    except Exception as error:
+        state.update(state='failed', error=str(error))
+    state['finished_at'] = time.time()
+    save(folder/'status.json', state)
+
+
+def submit(body):
+    key = body.get('request_id', '')
+    if not isinstance(key, str) or not ID.fullmatch(key):
+        raise ValueError('无效的提交标识')
+    request = body['config']
+    normalize(request['module'], request)
+    SUBMISSIONS.mkdir(parents=True, exist_ok=True)
+    with (SUBMISSIONS/'.submit.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        folder = SUBMISSIONS/key
+        if folder.exists():
+            if read(folder/'request.json') != request:
+                raise ValueError('提交标识已用于另一份配置')
+            return submission_state(folder)
+        folder.mkdir()
+        save(folder/'request.json', request)
+        state = {'submission_id': key, 'module': request['module'], 'state': 'starting', 'created_at': time.time()}
+        save(folder/'status.json', state)
+        try:
+            with (folder/'worker.log').open('w') as log:
+                process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--worker', key],
+                                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                           start_new_session=True, cwd=ROOT)
+        except OSError as error:
+            state.update(state='failed', error=str(error))
+            save(folder/'status.json', state)
+            raise
+        return state
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, code, value, content_type='application/json; charset=utf-8'):
+        raw = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def trusted(self):
+        host = self.headers.get('Host', '')
+        if host not in ('localhost:18780', '127.0.0.1:18780'):
+            return False
+        origin = self.headers.get('Origin')
+        return origin is None or origin == 'http://' + host
+
+    def do_GET(self):
+        if not self.trusted():
+            return self.reply(403, {'error': '仅支持本机 SSH 隧道访问'})
+        path = urlsplit(self.path).path
+        try:
+            if path == '/api/catalog':
+                result = []
+                for key, desc in registry().items():
+                    item = dict(desc, id=key, schema=schema(key), config=read(ROOT/'configs/modules'/f'{CONFIG_NAMES.get(key,key)}.json'))
+                    if key == 'swift':
+                        from swift_presets import list_presets
+                        item['presets'] = list_presets()
+                    result.append(item)
+                return self.reply(200, {'modules': result})
+            if path == '/api/jobs':
+                rows = [read(p) for p in JOBS.glob('*/status.json')]
+                rows = sorted([v for v in rows if v], key=lambda v: v.get('started_at', ''), reverse=True)[:100]
+                pending = [submission_state(p.parent) for p in SUBMISSIONS.glob('*/status.json')]
+                pending = sorted(pending, key=lambda v: v.get('created_at', 0), reverse=True)[:100]
+                return self.reply(200, {'jobs': rows, 'submissions': pending})
+            match = re.fullmatch(r'/api/(jobs|submissions)/([A-Za-z0-9_-]{1,100})', path)
+            if match:
+                kind, key = match.groups()
+                folder = (JOBS if kind == 'jobs' else SUBMISSIONS)/key
+                if not folder.is_dir():
+                    return self.reply(404, {'error': '任务不存在'})
+                return self.reply(200, {'status': read(folder/'status.json') if kind == 'jobs' else submission_state(folder),
+                                       'config': read(folder/'config.json') or read(folder/'request.json'),
+                                       'log': tail(folder/('output.log' if kind == 'jobs' else 'launcher.log'))})
+            files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
+            if path in files:
+                file, mime = files[path]
+                return self.reply(200, (STATIC/file).read_bytes(), mime)
+            return self.reply(404, {'error': 'Not found'})
+        except Exception as error:
+            self.reply(500, {'error': str(error)})
+
+    def do_POST(self):
+        if not self.trusted() or self.headers.get('X-MLOps-Client') != 'web':
+            return self.reply(403, {'error': '请求来源未通过验证'})
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if size < 1 or size > 262144:
+                return self.reply(413, {'error': '配置大小超出限制'})
+            body = read_json(self.rfile.read(size).decode())
+            if self.path == '/api/validate':
+                config = body['config']
+                return self.reply(200, {'config': normalize(config['module'], config)})
+            if self.path == '/api/jobs':
+                return self.reply(202, submit(body))
+            return self.reply(404, {'error': 'Not found'})
+        except (ValueError, KeyError, TypeError) as error:
+            self.reply(400, {'error': str(error)})
+        except Exception as error:
+            self.reply(500, {'error': str(error)})
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--worker')
+    args = parser.parse_args()
+    if args.worker:
+        if not ID.fullmatch(args.worker):
+            raise SystemExit('invalid submission')
+        worker(args.worker)
+    else:
+        server = ThreadingHTTPServer(('127.0.0.1', 18780), Handler)
+        # sg retains a parent process; tell systemd which PID actually serves HTTP.
+        address = os.environ.get('NOTIFY_SOCKET')
+        if address:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
+                notification.connect('\0'+address[1:] if address.startswith('@') else address)
+                notification.sendall(f'READY=1\nMAINPID={os.getpid()}'.encode())
+        print('ZJan\'s MLOps: http://127.0.0.1:18780', flush=True)
+        server.serve_forever()

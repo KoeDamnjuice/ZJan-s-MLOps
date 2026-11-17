@@ -1,0 +1,18 @@
+[Unit]
+Description=ZJan's MLOps web workspace
+After=network.target
+
+[Service]
+Type=notify
+NotifyAccess=all
+WorkingDirectory=/data/ardic/repositories/ardic-mlops-platform
+ExecStart=/usr/bin/sg docker -c "exec /usr/bin/python3 /data/ardic/repositories/ardic-mlops-platform/web/server.py"
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=3
+# A web restart must not terminate already submitted runner processes.
+KillMode=process
+UMask=0077
+
+[Install]
+WantedBy=default.target
