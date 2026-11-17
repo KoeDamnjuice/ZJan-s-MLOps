@@ -4,4 +4,4 @@
 
 train_yolo.py、yolo_tracking.py 负责 YOLO 指标、来源和模型产物；train_swift.py 为基础训练入口注入报告配置，并记录训练仓库和平台仓库的 Git 提交号。
 
-从平台根目录使用 bash scripts/train.sh yolo|swift configs/train.json。直接调用训练仓库 train.py 不自动启用 MLflow。
+从平台根目录使用 bash run.sh yolo configs/modules/yolo.json 或 bash run.sh swift configs/modules/swift.json。YOLO 参数只由平台维护；基础脚本必须显式接收外部参数文件。

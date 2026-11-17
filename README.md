@@ -16,9 +16,11 @@ ardic-mlops-platform/
 
 ardic-yolo-training/      ardic-swift-training/
 ├── scripts/train.py     ├── scripts/train.py
-├── configs/train.json   ├── configs/train.json
+│                       ├── configs/train.json
 └── README.md            └── README.md
 ```
+
+YOLO 仓库不再包含 train.json；其所有运行参数显式保存在平台 configs/modules/yolo.json，修改名称、轮数等也只编辑该文件。scripts/train.sh yolo 已转发到新入口，不再支持旧的仓库内配置或 --name 覆盖。
 
 训练仓库另外保留 Git 元数据和必要的外部存储链接；不保存 Docker 配置、MLflow 实现、环境依赖清单或辅助脚本。基础训练脚本可以独立运行，平台通过调用它们添加实验记录。
 
@@ -55,7 +57,7 @@ bash scripts/start.sh
 bash scripts/status.sh
 
 # 配置路径相对于对应训练仓库；启动前确认数据、模型及唯一输出目录。
-bash scripts/train.sh yolo configs/train.json --name 新的训练名称
+bash run.sh yolo configs/modules/yolo.json
 bash scripts/train.sh swift configs/train.json
 
 # 或进入容器，直接执行基础脚本；直接运行不会自动启用平台 MLflow。
@@ -121,7 +123,7 @@ processed/v2/
 
 ### 4. 接入训练
 
-在 `/data/ardic/repositories/ardic-yolo-training/configs/train.json` 中，将 `data` 字段改为：
+在平台仓库 `configs/modules/yolo.json` 中，将 `parameters.data` 改为下面的路径，并在 `parameters.name` 中设置新的训练名称（例如 `ardic-v2-001`）：
 
 ```json
 "data": "/data/ardic/storage/datasets/yolo/processed/v2/data.yaml"
@@ -131,7 +133,7 @@ processed/v2/
 
 ```bash
 cd /data/ardic/repositories/ardic-mlops-platform
-bash scripts/train.sh yolo configs/train.json --name ardic-v2-001
+bash run.sh yolo configs/modules/yolo.json
 ```
 
 ## MLflow

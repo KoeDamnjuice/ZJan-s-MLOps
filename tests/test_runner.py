@@ -18,6 +18,8 @@ class RunnerTests(unittest.TestCase):
 
     def test_defaults_are_typed_and_input_not_mutated(self):
         source=self.config('yolo.json')
+        source['parameters'].pop('batch',None)
+        source.pop('runtime',None)
         result=normalize('yolo',source)
         self.assertEqual(result['parameters']['batch'],4)
         self.assertIs(result['runtime']['tracking'],True)

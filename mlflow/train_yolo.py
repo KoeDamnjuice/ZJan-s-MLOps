@@ -7,12 +7,9 @@ import sys
 from yolo_tracking import setup, metrics, provenance
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--config', default='configs/train.json')
-parser.add_argument('--name')
+parser.add_argument('--config', required=True)
 args = parser.parse_args()
 cfg = json.loads(Path(args.config).read_text())
-if args.name:
-    cfg['name'] = args.name
 sys.path.insert(0, str(Path.cwd() / 'scripts'))
 from train import train
 mlflow = setup()

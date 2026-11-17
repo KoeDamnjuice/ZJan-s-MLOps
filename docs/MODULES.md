@@ -14,7 +14,7 @@ bash run.sh yolo configs/modules/yolo.json
 bash run.sh swift configs/modules/swift.json
 ```
 
-JSON 文件路径相对于调用者当前目录；`run.sh` 本身可以从任何目录用绝对路径调用。`swift` 对应 MS-SWIFT。旧的 `scripts/train.sh` 和直接训练入口仍可使用，但新流程统一使用 `run.sh`。
+JSON 文件路径相对于调用者当前目录；`run.sh` 本身可以从任何目录用绝对路径调用。`swift` 对应 MS-SWIFT。YOLO 的旧 `scripts/train.sh yolo` 已转发到统一入口，接收同一份平台 JSON。YOLO 基础脚本必须显式接收外部参数文件，不再读取仓库内 train.json。SWIFT 旧入口暂时保留。
 
 | 模块 | 参数文件示例 | 预设执行环境 |
 |---|---|---|
@@ -126,3 +126,7 @@ epochs = params["epochs"]
 4. 添加 configs/modules 示例和参数/执行测试。
 
 运行依赖为 Python 3.10+、jsonschema 4.10–4.x，宿主机和两个容器都需要；当前环境已具备。依赖清单在 runner/requirements.txt。基础训练仓库不增加此依赖。
+
+## YOLO 参数唯一来源
+
+YOLO 当前全部受支持的运行参数显式列在 configs/modules/yolo.json 的 parameters 中，包含模型、数据、轮数、尺寸、批大小、设备、workers、seed、deterministic、patience、optimizer、lr0、project、name、exist_ok、cache、amp、pretrained。Schema 默认值也只属于平台；训练仓库不再维护另一份默认配置。原 project=runs/train 已转换为等价的宿主机绝对输出目录，其余原参数值保留。
