@@ -143,3 +143,7 @@ YOLO 当前全部受支持的运行参数显式列在 configs/modules/yolo.json 
 ## SWIFT 配置例外：模板 + 覆盖项
 
 SWIFT parameters 不再接受平铺模型超参数，改为 preset 和 overrides。模板及业务 Schema 在 ardic-swift-training 内，平台动态读取定义。合并完成后保存冻结参数，容器不重新读取模板。详见 [SWIFT_PRESETS.md](SWIFT_PRESETS.md)。YOLO 与数据转换模块格式不变。
+
+## 平台与业务工具边界
+
+平台不再包含 tools/、scripts/train_smoke.py 或 scripts/final_validate_ardic.py。业务工具移至相应模块 scripts/，或因固定历史运行名而退役。平台保留模块调度、配置校验、存储/容器管理、MLflow 适配及跨模块集成测试；不保留预测、评估、模型或业务数据生成实现。

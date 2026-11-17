@@ -1,8 +1,8 @@
 from pathlib import Path
 import sys
 import unittest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'scripts'))
-from common import metrics
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'mlflow'))
+from yolo_tracking import metrics
 
 
 class MetricTests(unittest.TestCase):

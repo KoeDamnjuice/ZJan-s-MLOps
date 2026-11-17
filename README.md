@@ -33,7 +33,7 @@ ARDIC 的统一运行平台，负责模块调度、参数校验、容器环境�
 | 类别名称及编号顺序 | 数据存储中的版本化 `classes.json` |
 | MLflow 集成代码 | 本仓库 `mlflow/` |
 
-YOLO 仓库不再包含 `train.json`；基础脚本必须接收外部配置。SWIFT 仓库维护模型模板，平台按模板名称读取后合并覆盖项。数据转换模块不依赖训练仓库。所有模块均通过参数文件或命令行接收输入，不导入平台实现。
+YOLO 训练、预测、评估及测试样本生成代码均在 YOLO 仓库。YOLO 仓库不再包含 `train.json`；基础脚本必须接收外部配置。SWIFT 仓库维护模型模板，平台按模板名称读取后合并覆盖项。数据转换模块不依赖训练仓库。所有模块均通过参数文件或命令行接收输入，不导入平台实现。
 
 代码使用 bind mount 挂入容器。仓库内保留的 `data`、`runs`、`weights`、`artifacts`、`cache` 等兼容链接指向外部存储，不是数据副本，也不是配置来源。
 
@@ -282,7 +282,7 @@ bash scripts/compose.sh exec -T data-dev python -m unittest discover -s tests -v
 bash scripts/verify.sh
 ```
 
-如需完整小规模集成验证，可执行 `python3 tests/integration_modules.py`。它会创建新的合成数据版本、运行两套短训练并保留产物；确认 GPU 空闲后执行。`tools/` 中的历史辅助工具不是主要入口，使用前需核对其路径和运行假设。
+如需完整小规模集成验证，可执行 `python3 tests/integration_modules.py`。它会创建新的合成数据版本、运行两套短训练并保留产物；确认 GPU 空闲后执行。平台已移除 tools/。预测、评估和测试样本生成由对应模块仓库的 scripts/ 提供，详见各模块 README。
 
 ## 10. 范围与保留数据
 
@@ -293,3 +293,5 @@ bash scripts/verify.sh
 - 凭据不放入参数 JSON、源码或日志。
 
 详细协议见 [模块与统一参数](docs/MODULES.md)。验证记录见 [模块接口验证](docs/MODULES_VALIDATION.md) 和 [SWIFT 模板验证](docs/SWIFT_PRESETS_VALIDATION.md)。
+
+业务工具的归属、旧脚本处理和独立运行验证见 [工具解耦审计](docs/TOOLS_DECOUPLING.md)。
