@@ -1,45 +1,83 @@
 # ARDIC MLOps Platform
 
-统一入口：`/data/ardic/repositories/ardic-mlops-platform`。
+ARDIC 的统一运行平台，负责模块调度、参数校验、容器环境、任务日志和 MLflow 实验记录。数据转换、YOLO 训练和 MS-SWIFT 训练由各自的独立仓库实现。
 
-## 仓库分工
+当前提供命令行入口，不包含网页、任务队列或自动串联的流水线。
 
+## 1. 目录与仓库职责
+
+服务器：`10.199.226.22`。所有日常命令默认在服务器上执行。
+
+```text
+/data/ardic/
+├── repositories/
+│   ├── ardic-mlops-platform/     # 环境、调度、运行配置、MLflow
+│   ├── ardic-data-transference/  # Labelme → YOLO 转换代码及测试
+│   ├── ardic-yolo-training/      # 基础 YOLO 训练脚本
+│   └── ardic-swift-training/     # SWIFT 训练脚本、模型模板、参数定义
+├── storage/
+│   ├── datasets/                # 原始数据、类别元数据、转换后数据
+│   ├── models/                  # 模型权重和缓存
+│   └── outputs/                 # 训练产物、检查点和 MLflow 数据
+└── logs/                        # 任务日志、配置快照、验证记录
 ```
-ardic-mlops-platform/
-├── compose.yaml          # MLflow 与两个开发容器
-├── docker/               # 镜像、依赖与历史配方
-├── mlflow/               # 服务说明、YOLO/SWIFT 实验记录适配器
-├── scripts/              # 启停、状态、进入容器、统一训练入口
-├── tools/                # 数据处理、评估和验证工具
-└── tests/fixtures/       # 冒烟测试配置
 
-ardic-yolo-training/      ardic-swift-training/
-├── scripts/train.py     ├── scripts/train.py
-│                       ├── examples/*.json
-│                       ├── schemas/parameters.schema.json
-└── README.md            └── README.md
-```
+| 内容 | 维护位置 |
+|---|---|
+| Dockerfile、Compose、容器管理 | 本仓库 `docker/`、`compose.yaml`、`scripts/` |
+| 统一执行器和模块注册 | 本仓库 `run.sh`、`runner/`、`modules/` |
+| 数据转换运行参数 | 本仓库 `configs/modules/data.json` |
+| YOLO 全部受支持的运行参数 | 本仓库 `configs/modules/yolo.json` |
+| SWIFT 模板选择、本次覆盖项 | 本仓库 `configs/modules/swift.json` |
+| SWIFT 模型参数模板、业务参数定义 | SWIFT 仓库 `examples/`、`schemas/parameters.schema.json` |
+| 类别名称及编号顺序 | 数据存储中的版本化 `classes.json` |
+| MLflow 集成代码 | 本仓库 `mlflow/` |
 
-YOLO 仓库不再包含 train.json；其所有运行参数显式保存在平台 configs/modules/yolo.json，修改名称、轮数等也只编辑该文件。scripts/train.sh yolo 已转发到新入口，不再支持旧的仓库内配置或 --name 覆盖。
+YOLO 仓库不再包含 `train.json`；基础脚本必须接收外部配置。SWIFT 仓库维护模型模板，平台按模板名称读取后合并覆盖项。数据转换模块不依赖训练仓库。所有模块均通过参数文件或命令行接收输入，不导入平台实现。
 
-训练仓库另外保留 Git 元数据和必要的外部存储链接；不保存 Docker 配置、MLflow 实现、环境依赖清单或辅助脚本。基础训练脚本可以独立运行，平台通过调用它们添加实验记录。
+代码使用 bind mount 挂入容器。仓库内保留的 `data`、`runs`、`weights`、`artifacts`、`cache` 等兼容链接指向外部存储，不是数据副本，也不是配置来源。
 
-共享数据位于 `/data/ardic/storage/datasets`，模型与缓存位于 `storage/models`，训练输出和 MLflow 数据位于 `storage/outputs`，日志位于 `/data/ardic/logs`。仓库中的 data、weights/artifacts、runs、cache 为兼容链接，不是数据副本。删除链接不会删除其目标数据，但运行训练需要这些路径。
-
-## 统一模块入口与 JSON 参数
-
-新增统一入口，代码层已可独立使用；本次不包含网页。
+## 2. 启动与查看环境
 
 ```bash
 cd /data/ardic/repositories/ardic-mlops-platform
 bash scripts/start.sh
+bash scripts/status.sh
 bash run.sh --list
-bash run.sh data_transference configs/modules/data.json
-bash run.sh yolo configs/modules/yolo.json
-bash run.sh swift configs/modules/swift.json
 ```
 
-运行前按实际数据、模型和新输出名称编辑 JSON。每个模块的字段定义在 `modules/<模块>/schema.json`，支持默认值、必填项、类型和范围检查。
+| 服务 | 用途 | 默认资源 |
+|---|---|---|
+| `data-dev` | 数据转换 | CPU，不请求 GPU |
+| `yolo-dev` | YOLO 训练 | 物理 GPU 0 |
+| `swift-dev` | MS-SWIFT 训练 | 物理 GPU 1 |
+| `mlflow` | 实验记录与产物服务 | CPU |
+
+两个训练容器内的 GPU 均编号为 `0`；当前默认单卡。GPU 分配、挂载和端口由 Compose 与 `.env` 管理，不由模型超参数修改。
+
+`start.sh` 使用已有镜像并等待服务健康，不自动构建镜像或重建现有容器。确认没有训练任务后停止本项目：
+
+```bash
+bash scripts/stop.sh
+```
+
+此操作停止服务，不删除容器或存储数据。
+
+## 3. 统一入口与配置校验
+
+统一格式：
+
+```bash
+bash run.sh <模块名> <JSON配置文件>
+```
+
+| 模块名 | 配置文件 |
+|---|---|
+| `data_transference` | `configs/modules/data.json` |
+| `yolo` | `configs/modules/yolo.json` |
+| `swift` | `configs/modules/swift.json` |
+
+运行前可查看参数定义、校验配置和预览命令：
 
 ```bash
 bash run.sh yolo --schema
@@ -47,128 +85,211 @@ bash run.sh yolo configs/modules/yolo.json --validate
 bash run.sh yolo configs/modules/yolo.json --dry-run
 ```
 
-每次执行都会保存配置快照、日志和退出状态到 `/data/ardic/logs/platform/jobs/<run_id>/`。参数作为本次任务的进程上下文传入，不写入共享全局变量。详见 [模块参数与执行协议](docs/MODULES.md)。旧入口仍保留兼容。
+`--validate` 输出最终参数；`--dry-run` 额外显示执行环境与命令。两者都不启动训练，也不保证模型、数据或输出目录在运行时可用。配置文件路径相对于调用命令时的当前目录。
 
-## 日常操作（原兼容入口）
+配置统一包含 `schema_version`、`module`、`parameters` 和可选的 `runtime`。未知字段、类型错误和超出允许范围的参数会被拒绝。参数只进入本次任务的进程上下文，不写入共享全局变量，也不通过 Shell `eval` 执行。
 
-```bash
-cd /data/ardic/repositories/ardic-mlops-platform
-bash scripts/start.sh
-bash scripts/status.sh
+## 4. Labelme 数据转换
 
-# 配置路径相对于对应训练仓库；启动前确认数据、模型及唯一输出目录。
-bash run.sh yolo configs/modules/yolo.json
-bash run.sh swift configs/modules/swift.json
+### 准备数据和类别表
 
-# 或进入容器，直接执行基础脚本；直接运行不会自动启用平台 MLflow。
-bash scripts/enter.sh yolo
-bash scripts/enter.sh swift
-
-# 无训练运行时停止本项目，不删除容器或数据。
-bash scripts/stop.sh
-```
-
-默认 YOLO 分配物理 GPU 0、SWIFT 分配物理 GPU 1；容器内各使用 cuda:0，SWIFT 默认单卡。GPU 分配不是全局独占锁。start.sh 不自动重建现有容器，并校验必要的存储链接。
-
-## YOLO 数据转换（Labelme → YOLO 检测）
-
-以下命令在服务器上执行。转换代码位于独立仓库 `/data/ardic/repositories/ardic-data-transference/scripts/prepare_data.py`，由独立的 CPU 容器 `data-dev` 执行。参数和调度仍由本平台管理。
-
-### 1. 准备图片与标注
-
-将原始图片和 Labelme JSON 放到 `/data/ardic/storage/datasets/yolo/raw/`，允许包含子目录：
+将实际图片和 Labelme JSON 放入数据目录，例如：
 
 ```text
-raw/
+/data/ardic/storage/datasets/yolo/raw/
 ├── image001.jpg
 ├── image001.json
 ├── image002.jpg
 └── image002.json
 ```
 
-每个 JSON 的 `imagePath` 须指向原始数据目录内的实际图片，尺寸须与图片一致；只有内嵌图片的 JSON 需先导出图片。至少需要 3 张标注图片。支持 rectangle 和 polygon，polygon 会转换为外接检测框，不生成分割标签。重复图片内容、未知类别和越界坐标会报错。
+支持子目录；JSON 的 `imagePath` 必须指向 source 目录内的实际图片，标注尺寸须与图片一致。至少需要 3 张标注图片。支持 rectangle 和 polygon，polygon 转为外接检测框，不生成分割标签。
 
-### 2. 核对类别表
-
-编辑 `/data/ardic/storage/datasets/yolo/metadata/v3/classes.json`。类别表属于数据集版本元数据，平台只保存其路径。metadata/v3 与 processed/v3 分开存放，避免提前创建转换输出目录。文件内容为类别名称数组，名称须与 Labelme 标注完全一致；数组顺序对应从 0 开始的类别编号。已有数据版本使用后不要随意调整类别顺序；类别变化应建立新数据版本。
-
-### 3. 执行转换
-
-```bash
-cd /data/ardic/repositories/ardic-mlops-platform
-bash scripts/start.sh
-
-bash scripts/compose.sh exec -T data-dev \
-  python scripts/prepare_data.py \
-  --source /data/ardic/storage/datasets/yolo/raw \
-  --output /data/ardic/storage/datasets/yolo/processed/v2 \
-  --classes /data/ardic/storage/datasets/yolo/metadata/v3/classes.json \
-  --ratios 0.8 0.1 0.1 \
-  --seed 20261110
-```
-
-`v2` 是示例版本号，输出目录必须尚不存在，脚本不会覆盖已有版本。转换会复制图片，原始图片与标注保持不变。必须显式传入 `--classes`，因为脚本原默认路径 `configs/classes.json` 已不在精简后的训练仓库中。
-
-脚本按图片以可复现方式划分 train/val/test，目标比例为 80%/10%/10%，小样本时会取整。生成：
+类别表是名称数组，顺序对应从 0 开始的类别编号。它属于数据集元数据，不保存在平台代码仓库中。当前配置使用：
 
 ```text
-processed/v2/
+/data/ardic/storage/datasets/yolo/metadata/v3/classes.json
+```
+
+使用过的类别顺序不要随意修改；新版本应保存自己的类别表。
+
+### 编辑转换配置并运行
+
+编辑本仓库 `configs/modules/data.json`，例如：
+
+```json
+{
+  "schema_version": 1,
+  "module": "data_transference",
+  "parameters": {
+    "source": "/data/ardic/storage/datasets/yolo/raw",
+    "output": "/data/ardic/storage/datasets/yolo/processed/v3",
+    "classes": "/data/ardic/storage/datasets/yolo/metadata/v3/classes.json",
+    "seed": 20261110,
+    "ratios": [0.8, 0.1, 0.1]
+  }
+}
+```
+
+```bash
+bash run.sh data_transference configs/modules/data.json --validate
+bash run.sh data_transference configs/modules/data.json
+```
+
+输出目录必须尚不存在，且不能位于 source 内部。metadata 与 processed 分开存放，因此准备类别表时不会提前创建转换输出目录。转换复制图片，不修改原始图片和标注。
+
+生成结果：
+
+```text
+processed/v3/
 ├── images/{train,val,test}/
 ├── labels/{train,val,test}/
 ├── data.yaml
 └── manifest.json
 ```
 
-检查终端输出的各集合图片数、负样本数和类别目标数。如果提示某集合缺少类别，先检查分布再训练。同一设备或同一采集批次的相关图片可能被分到不同集合；当前脚本没有按设备或批次分组的参数，有分组隔离要求时应先调整划分方案。
+查看任务日志中的图片数、负样本数和各类别数量。当前按图片划分，不按设备或采集批次分组；相关图片有分组隔离要求时，需要另行设计划分方案。
 
-### 4. 接入训练
+## 5. YOLO 训练
 
-在平台仓库 `configs/modules/yolo.json` 中，将 `parameters.data` 改为下面的路径，并在 `parameters.name` 中设置新的训练名称（例如 `ardic-v2-001`）：
+所有运行参数集中在本仓库 `configs/modules/yolo.json` 的 `parameters` 中，包括模型、数据、轮数、图像尺寸、批大小、优化器、学习率和输出名称。
+
+数据转换完成后，修改以下字段；保留配置中的其余参数：
 
 ```json
-"data": "/data/ardic/storage/datasets/yolo/processed/v2/data.yaml"
+{
+  "data": "/data/ardic/storage/datasets/yolo/processed/v3/data.yaml",
+  "project": "/data/ardic/storage/outputs/yolo/train",
+  "name": "ardic-v3-001"
+}
 ```
 
-保留其他配置字段，并确认模型路径有效。`manifest.json` 需与 `data.yaml` 保存在同一数据版本目录，平台会将其记录到 MLflow。然后从平台仓库启动训练，使用未使用过的训练名称：
+以上是 `parameters` 内的字段示例，不是完整配置文件。当前配置原先指向 v2；转换出新版本后需显式更新，不会自动切换。
 
 ```bash
-cd /data/ardic/repositories/ardic-mlops-platform
+bash run.sh yolo configs/modules/yolo.json --validate
 bash run.sh yolo configs/modules/yolo.json
 ```
 
-## MLflow
+每次使用新的 `name`，不会覆盖已有输出。模型路径必须有效；`data.yaml` 所指数据目录应保留 `manifest.json`，平台会记录数据来源。产物位于 `parameters.project/parameters.name/`，包括训练指标和 `weights/best.pt` 等文件。
 
-MLflow 服务定义在本仓库 compose.yaml，由 start.sh/stop.sh 统一管理。mlflow/ 中的适配器负责指标、产物和 Git 提交号，基础训练仓库不导入 MLflow。
+`runtime.tracking` 默认开启。YOLO 基础脚本仍可独立接收平铺参数 JSON，但日常使用统一入口以获得参数校验、任务记录和 MLflow 集成。
 
-数据库与产物放在 `/data/ardic/storage/outputs/mlflow`，不提交到 Git。容器内使用 http://mlflow:5000，宿主机监听 127.0.0.1:15052。本机访问：
+## 6. MS-SWIFT 训练
+
+模板位于 SWIFT 仓库 `examples/`，平台通过名称引用，不复制完整模板。
+
+```bash
+bash run.sh swift --presets
+```
+
+编辑本仓库 `configs/modules/swift.json`，例如：
+
+```json
+{
+  "schema_version": 1,
+  "module": "swift",
+  "parameters": {
+    "preset": "qwen25-7b-lora",
+    "overrides": {
+      "dataset": ["/data/ardic/storage/datasets/swift/train.jsonl"],
+      "val_dataset": ["/data/ardic/storage/datasets/swift/val.jsonl"],
+      "output_dir": "/data/ardic/storage/outputs/swift/qwen25-run-001",
+      "learning_rate": 0.0001
+    }
+  },
+  "runtime": {"tracking": true}
+}
+```
+
+```bash
+bash run.sh swift configs/modules/swift.json --validate
+bash run.sh swift configs/modules/swift.json
+```
+
+合并顺序为：**模板 → 本次 overrides → 为仍缺失的字段补齐 Schema 默认值**。数组整体替换，对象递归合并。模板名不带 `.json`，不接受任意文件路径。
+
+新增模型模板或框架参数时，在 SWIFT 仓库维护 `examples/` 和 `schemas/parameters.schema.json`。正式运行前准备好模型与数据，并选择新的输出目录。历史测试模板不代表当前平台已提供多卡编排。
+
+详见 [SWIFT 模板与覆盖项](docs/SWIFT_PRESETS.md)。
+
+## 7. 任务日志与配置快照
+
+每次实际执行都会打印任务 ID 和目录：
+
+```text
+/data/ardic/logs/platform/jobs/<run_id>/
+├── request.json   # 原始请求
+├── config.json    # 最终完整参数；SWIFT 包含模板 SHA-256
+├── status.json    # 模块、服务、起止时间、退出码和状态
+└── output.log     # 执行日志
+```
+
+可以在另一个终端查看：
+
+```bash
+tail -f /data/ardic/logs/platform/jobs/<run_id>/output.log
+cat /data/ardic/logs/platform/jobs/<run_id>/status.json
+```
+
+`<run_id>` 需替换为实际任务 ID。时间使用带时区的 UTC 格式。状态包括 running、succeeded、failed 和 interrupted，失败退出码会传回调用者。
+
+SWIFT 在提交时冻结合并参数，容器执行时不重新读取模板。修改模板不会改变已提交任务；重新运行使用 `request.json`，不要把内部 `config.json` 当作新的模板请求。
+
+当前按单模块同步执行。同一服务的统一入口任务互斥，但不管理手工启动的训练。Ctrl+C 或 SSH 中断不保证容器内进程停止；重试前先确认原进程状态。数据转换和训练不会自动串联。
+
+## 8. MLflow
+
+服务定义和集成代码由平台管理；数据库及产物保存在：
+
+```text
+/data/ardic/storage/outputs/mlflow/
+```
+
+容器内地址为 `http://mlflow:5000`，服务器仅监听 `127.0.0.1:15052`。在自己的电脑上建立转发：
 
 ```bash
 ssh -N -L 15000:127.0.0.1:15052 zjan@10.199.226.22
 ```
 
-打开 http://localhost:15000。YOLO 实验为 ardic-defect-detection，SWIFT 为 ardic-swift-training。
+然后打开 [MLflow](http://localhost:15000)。YOLO 使用 `ardic-defect-detection`，SWIFT 使用 `ardic-swift-training`。数据转换任务使用平台任务日志，不单独创建 MLflow 实验。
 
-## 构建与验证
+## 9. 开发、构建与验证
+
+进入环境：
+
+```bash
+bash scripts/enter.sh yolo
+bash scripts/enter.sh swift
+bash scripts/compose.sh exec data-dev bash
+```
+
+构建配置全部在平台仓库，镜像不复制训练仓库代码：
 
 ```bash
 bash scripts/build.sh runtime
-bash scripts/verify.sh
-bash scripts/compose.sh exec -T yolo-dev python /platform/scripts/train_smoke.py yolo
-bash scripts/compose.sh exec -T swift-dev python /platform/scripts/train_smoke.py swift
 ```
 
-runtime 构建复用 .env 中固定的已有镜像。完整安装配方为 docker/*.rebuild.Dockerfile，可用 `bash scripts/build.sh rebuild` 执行；本轮未验证从零完整重建。所有构建输入都在平台仓库，镜像不复制训练代码，代码通过 bind mount 提供。服务器使用项目内 Compose 插件与 classic builder。
+runtime 构建复用 `.env` 中指定的已有基础环境。完整安装配方位于 `docker/*.rebuild.Dockerfile`，可通过 `bash scripts/build.sh rebuild` 执行，但从零完整重建尚未完成端到端验证。`start.sh` 不会自动替换运行中的容器，镜像更新需另行安排维护。
 
-tools/ 是从训练仓库集中迁入的辅助工具。部分历史工具会生成数据或配置，应先检查参数并选择新路径。测试配置在 tests/fixtures，SWIFT 模型模板在独立仓库 ardic-swift-training/examples。依赖升级统一修改 docker/ 下的清单。
+宿主机执行器需要 Python 3.10+ 和 `runner/requirements.txt` 中的依赖。当前服务器已具备，镜像构建也已包含该依赖。现有服务器使用项目内 Compose 插件和 Docker classic builder。
 
-旧 `/data/zjan` 内容保留，旧开发容器停止但未删除；旧 MLflow 独立运行，新旧服务不会自动同步。历史 YOLO SQLite 数据单独保留在 storage/outputs/yolo-legacy-tracking。运行日志与验证记录放在 logs/platform。无用空目录已经清理，必要挂载目录和所有非空训练数据保留。
+常用验证：
 
-## 独立数据转换模块
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+bash scripts/compose.sh exec -T data-dev python -m unittest discover -s tests -v
+bash scripts/verify.sh
+```
 
-`ardic-data-transference` 与三个原仓库并列，拥有自己的 Git 历史。转换实现和转换测试已从平台移出。平台只保留 data_transference 的参数定义、默认配置、Shell 入口及调度适配。推荐入口：`bash run.sh data_transference configs/modules/data.json`。data-dev 复用现有镜像中的 Python/Pillow，但不请求 GPU，不依赖训练仓库或 MLflow。
+如需完整小规模集成验证，可执行 `python3 tests/integration_modules.py`。它会创建新的合成数据版本、运行两套短训练并保留产物；确认 GPU 空闲后执行。`tools/` 中的历史辅助工具不是主要入口，使用前需核对其路径和运行假设。
 
-合成数据生成工具 make_smoke.py 现在只生成原始样本和 data.json/yolo.json；先执行打印的数据转换命令，再执行训练命令。
+## 10. 范围与保留数据
 
-## SWIFT 模板引用
+- 当前是命令行模块平台，没有网页、网络权限系统、后台队列或可靠取消 API。
+- 默认支持单卡执行，GPU 分配不是整台服务器的独占锁。
+- 旧 `/data/zjan` 数据和历史容器保留；旧 MLflow 与新服务独立，不自动同步。
+- 历史 YOLO SQLite 数据保留在 `storage/outputs/yolo-legacy-tracking`，未合并到共享服务。
+- 凭据不放入参数 JSON、源码或日志。
 
-SWIFT 的模型模板和参数定义已移到 ardic-swift-training；平台只保留 preset、overrides 和 runtime。`bash run.sh swift --presets` 列出模板；`bash run.sh swift configs/modules/swift.json --validate` 查看最终合并参数。执行任务同时保存 request.json 与完整 config.json，并记录模板 SHA-256。详见 [SWIFT 模板使用说明](docs/SWIFT_PRESETS.md)。
+详细协议见 [模块与统一参数](docs/MODULES.md)。验证记录见 [模块接口验证](docs/MODULES_VALIDATION.md) 和 [SWIFT 模板验证](docs/SWIFT_PRESETS_VALIDATION.md)。
