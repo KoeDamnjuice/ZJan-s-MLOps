@@ -23,6 +23,7 @@ def main():
     parser.add_argument('config', nargs='?', help='JSON path, relative to current directory; - reads stdin')
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--schema', action='store_true')
+    parser.add_argument('--presets', action='store_true', help='List SWIFT-owned preset names')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--validate', action='store_true')
     mode.add_argument('--dry-run', action='store_true')
@@ -31,11 +32,16 @@ def main():
         print(json.dumps(registry(), ensure_ascii=False, indent=2)); return 0
     if not args.module: parser.error('module required')
     desc = descriptor(args.module)
+    if args.presets:
+        if args.module != 'swift': parser.error('--presets is only supported for swift')
+        from swift_presets import list_presets
+        print(json.dumps(list_presets(), ensure_ascii=False, indent=2)); return 0
     if args.schema:
         print(json.dumps(schema(args.module), ensure_ascii=False, indent=2)); return 0
     if not args.config: parser.error('config required (or - for stdin)')
     text = sys.stdin.read() if args.config == '-' else Path(args.config).read_text(encoding='utf-8-sig')
-    config = normalize(args.module, read_json(text))
+    request = read_json(text)
+    config = normalize(args.module, request)
     if args.validate:
         print(json.dumps(config, ensure_ascii=False, indent=2)); return 0
     service = desc['service']
@@ -54,6 +60,7 @@ def main():
         run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:10]
         job = base/run_id
         job.mkdir()
+        write_json(job/'request.json', request)
         write_json(job/'config.json', config)
         started = datetime.now(timezone.utc).isoformat()
         status = {'run_id':run_id,'module':args.module,'service':service,'state':'running','started_at':started}

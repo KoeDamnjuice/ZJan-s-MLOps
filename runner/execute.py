@@ -9,7 +9,7 @@ from core import normalize, read_json, child_environment, invocation
 
 
 def execute(module, config, run_id):
-    config = normalize(module, config)
+    config = normalize(module, config, resolved=True)
     env = child_environment(module, config, run_id)
     env['PYTHONUNBUFFERED'] = '1'
     with tempfile.TemporaryDirectory(prefix='ardic-module-') as tmp:

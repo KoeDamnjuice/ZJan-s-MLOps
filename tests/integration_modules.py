@@ -13,8 +13,8 @@ configs={
  'data_transference':{'source':'/data/ardic/storage/datasets/yolo/smoke-raw','output':dataset,'classes':'/platform/tests/fixtures/yolo/smoke-classes.json'},
  'yolo':{'model':'/data/ardic/storage/models/yolo/yolo11n.yaml','data':dataset+'/data.yaml','name':tag,
          'epochs':1,'imgsz':128,'batch':2,'workers':0,'amp':False,'pretrained':False},
- 'swift':json.loads((ROOT/'tests/fixtures/swift/smoke-qlora.json').read_text())}
-configs['swift'].update(output_dir=f'/data/ardic/storage/outputs/swift/{tag}',run_name=tag,use_hf=False)
+ 'swift':{'preset':'smoke-qlora','overrides':{}}}
+configs['swift']['overrides'].update(output_dir=f'/data/ardic/storage/outputs/swift/{tag}',run_name=tag,use_hf=False)
 summary={}
 for module,params in configs.items():
     config={'schema_version':1,'module':module,'parameters':params}

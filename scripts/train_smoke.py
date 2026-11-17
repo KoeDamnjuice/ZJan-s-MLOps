@@ -13,7 +13,7 @@ if service == 'yolo':
     cfg.update(name=name, epochs=1, device='0', workers=0, batch=2, imgsz=128,
                amp=False, pretrained=False, exist_ok=False)
 elif service == 'swift':
-    cfg = json.loads(Path('/platform/tests/fixtures/swift/smoke-qlora.json').read_text())
+    cfg = json.loads(Path('/workspace/examples/smoke-qlora.json').read_text())
     cfg.update(output_dir='runs/' + name, max_steps=3, run_name=name)
 else:
     raise ValueError(service)

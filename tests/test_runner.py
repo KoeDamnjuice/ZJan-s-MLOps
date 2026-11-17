@@ -37,7 +37,7 @@ class RunnerTests(unittest.TestCase):
     def test_module_mismatch_and_missing_model(self):
         config=self.config('swift.json')
         with self.assertRaises(ValueError):normalize('yolo',config)
-        del config['parameters']['model']
+        del config['parameters']['preset']
         with self.assertRaises(ValueError):normalize('swift',config)
 
     def test_split_constraints(self):
@@ -46,7 +46,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_output_path_escape_and_nested_dataset_rejected(self):
         config=self.config('swift.json')
-        config['parameters']['output_dir']='/data/ardic/storage/outputs/swift/../../../../outside'
+        config['parameters']['overrides']['output_dir']='/data/ardic/storage/outputs/swift/../../../../outside'
         with self.assertRaises(ValueError):normalize('swift',config)
         config=self.config('data.json')
         config['parameters']['output']=config['parameters']['source']+'/generated'
@@ -88,7 +88,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertFalse(any(p.is_dir() for p in root.iterdir()))
 
     def test_container_passes_config_and_propagates_failure(self):
-        config=self.config('swift.json')
+        config=normalize('swift',self.config('swift.json'))
         def fake(command,env,cwd):
             self.assertEqual(cwd,'/workspace')
             params=json.loads(Path(command[-1]).read_text())

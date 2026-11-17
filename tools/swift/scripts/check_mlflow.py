@@ -15,13 +15,14 @@ experiment = 'integration-demo-' + suffix
 os.environ.update(MLFLOW_EXPERIMENT_NAME=experiment, NPROC_PER_NODE='2', NNODES='1', NODE_RANK='0')
 client = MlflowClient()
 experiment_id = client.create_experiment(experiment)
-config = json.loads((root / 'configs/smoke-ddp.json').read_text())
+config = json.loads((root / 'examples/smoke-ddp.json').read_text())
 config.update(output_dir='runs/mlflow-demo-' + suffix, run_name='cpu-two-rank-' + suffix,
               torch_dtype='float32', bf16=False, fp16=False, use_cpu=True,
               ddp_backend='gloo', gradient_checkpointing=False, report_to=['none'])
-config_path = root / 'configs' / ('mlflow-demo-' + suffix + '.json')
+config_path = Path('/data/ardic/logs/platform/swift-legacy-validation') / ('mlflow-demo-' + suffix + '.json')
+config_path.parent.mkdir(parents=True, exist_ok=True)
 config_path.write_text(json.dumps(config, indent=2))
-command = [sys.executable, 'scripts/train.py', str(config_path), '--mlflow']
+command = [sys.executable, '/platform/mlflow/train_swift.py', str(config_path)]
 subprocess.run(command + ['--dry-run'], check=True)
 assert len(client.search_runs([experiment_id])) == 0, 'Dry run created an MLflow run'
 subprocess.run(command, check=True)

@@ -11,12 +11,12 @@ ardic-mlops-platform/
 ├── mlflow/               # 服务说明、YOLO/SWIFT 实验记录适配器
 ├── scripts/              # 启停、状态、进入容器、统一训练入口
 ├── tools/                # 数据处理、评估和验证工具
-├── examples/             # 示例配置
 └── tests/fixtures/       # 冒烟测试配置
 
 ardic-yolo-training/      ardic-swift-training/
 ├── scripts/train.py     ├── scripts/train.py
-│                       ├── configs/train.json
+│                       ├── examples/*.json
+│                       ├── schemas/parameters.schema.json
 └── README.md            └── README.md
 ```
 
@@ -58,7 +58,7 @@ bash scripts/status.sh
 
 # 配置路径相对于对应训练仓库；启动前确认数据、模型及唯一输出目录。
 bash run.sh yolo configs/modules/yolo.json
-bash scripts/train.sh swift configs/train.json
+bash run.sh swift configs/modules/swift.json
 
 # 或进入容器，直接执行基础脚本；直接运行不会自动启用平台 MLflow。
 bash scripts/enter.sh yolo
@@ -159,7 +159,7 @@ bash scripts/compose.sh exec -T swift-dev python /platform/scripts/train_smoke.p
 
 runtime 构建复用 .env 中固定的已有镜像。完整安装配方为 docker/*.rebuild.Dockerfile，可用 `bash scripts/build.sh rebuild` 执行；本轮未验证从零完整重建。所有构建输入都在平台仓库，镜像不复制训练代码，代码通过 bind mount 提供。服务器使用项目内 Compose 插件与 classic builder。
 
-tools/ 是从训练仓库集中迁入的辅助工具。部分历史工具会生成数据或配置，应先检查参数并选择新路径。测试配置在 tests/fixtures，正式模型示例在 examples。依赖升级统一修改 docker/ 下的清单。
+tools/ 是从训练仓库集中迁入的辅助工具。部分历史工具会生成数据或配置，应先检查参数并选择新路径。测试配置在 tests/fixtures，SWIFT 模型模板在独立仓库 ardic-swift-training/examples。依赖升级统一修改 docker/ 下的清单。
 
 旧 `/data/zjan` 内容保留，旧开发容器停止但未删除；旧 MLflow 独立运行，新旧服务不会自动同步。历史 YOLO SQLite 数据单独保留在 storage/outputs/yolo-legacy-tracking。运行日志与验证记录放在 logs/platform。无用空目录已经清理，必要挂载目录和所有非空训练数据保留。
 
@@ -168,3 +168,7 @@ tools/ 是从训练仓库集中迁入的辅助工具。部分历史工具会生�
 `ardic-data-transference` 与三个原仓库并列，拥有自己的 Git 历史。转换实现和转换测试已从平台移出。平台只保留 data_transference 的参数定义、默认配置、Shell 入口及调度适配。推荐入口：`bash run.sh data_transference configs/modules/data.json`。data-dev 复用现有镜像中的 Python/Pillow，但不请求 GPU，不依赖训练仓库或 MLflow。
 
 合成数据生成工具 make_smoke.py 现在只生成原始样本和 data.json/yolo.json；先执行打印的数据转换命令，再执行训练命令。
+
+## SWIFT 模板引用
+
+SWIFT 的模型模板和参数定义已移到 ardic-swift-training；平台只保留 preset、overrides 和 runtime。`bash run.sh swift --presets` 列出模板；`bash run.sh swift configs/modules/swift.json --validate` 查看最终合并参数。执行任务同时保存 request.json 与完整 config.json，并记录模板 SHA-256。详见 [SWIFT 模板使用说明](docs/SWIFT_PRESETS.md)。

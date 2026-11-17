@@ -14,7 +14,7 @@ bash run.sh yolo configs/modules/yolo.json
 bash run.sh swift configs/modules/swift.json
 ```
 
-JSON 文件路径相对于调用者当前目录；`run.sh` 本身可以从任何目录用绝对路径调用。`swift` 对应 MS-SWIFT。YOLO 的旧 `scripts/train.sh yolo` 已转发到统一入口，接收同一份平台 JSON。YOLO 基础脚本必须显式接收外部参数文件，不再读取仓库内 train.json。SWIFT 旧入口暂时保留。
+JSON 文件路径相对于调用者当前目录；`run.sh` 本身可以从任何目录用绝对路径调用。`swift` 对应 MS-SWIFT。YOLO 的旧 `scripts/train.sh yolo` 已转发到统一入口，接收同一份平台 JSON。YOLO 基础脚本必须显式接收外部参数文件，不再读取仓库内 train.json。SWIFT 的 scripts/train.sh 也转发统一入口，平台配置使用 preset/overrides。
 
 | 模块 | 参数文件示例 | 预设执行环境 |
 |---|---|---|
@@ -47,7 +47,7 @@ JSON 文件路径相对于调用者当前目录；`run.sh` 本身可以从任何
 
 `parameters` 保存业务参数，`runtime` 保存执行选项。数据转换没有 MLflow 开关，runtime 为空对象；训练模块默认启用 tracking。缺省值来自对应 `modules/<模块>/schema.json`。运行时生成补齐默认值后的快照，不修改用户的原 JSON。
 
-参数定义采用 JSON Schema 2020-12，包含字段标题、类型、默认值、必填项、范围和枚举。未知参数会报错，拼写错误不会被静默忽略；布尔值必须是 JSON true/false，数值不能写成字符串。新增框架参数要显式扩展 Schema，不能通过任意额外字段透传。
+参数定义采用 JSON Schema 2020-12，包含字段标题、类型、默认值、必填项、范围和枚举。未知参数会报错，拼写错误不会被静默忽略；布尔值必须是 JSON true/false，数值不能写成字符串。新增框架参数要显式扩展对应 Schema（SWIFT 在其仓库 schemas/parameters.schema.json 中维护），不能通过任意额外字段透传。
 
 本轮主要支持 YOLO 常用单卡训练参数、SWIFT 单卡 LoRA/全量微调常用参数以及 BNB 量化配置；多卡、恢复训练和其它高级选项没有承诺完整支持。训练模块是启动适配器，模型/数据可用性由实际环境和底层脚本继续检查。
 
@@ -101,7 +101,8 @@ epochs = params["epochs"]
 
 ```text
 /data/ardic/logs/platform/jobs/<run_id>/
-├── config.json    # 补齐默认值后的配置快照
+├── request.json   # 用户提交的原始请求
+├── config.json    # 完整参数快照；SWIFT 包含模板指纹
 ├── status.json    # 模块、服务、状态、起止时间、退出码
 └── output.log     # 容器执行日志
 ```
@@ -138,3 +139,7 @@ YOLO 当前全部受支持的运行参数显式列在 configs/modules/yolo.json 
 ## 类别表归属
 
 类别表属于数据集元数据，不放在平台代码仓库。当前 data.json 显式引用 /data/ardic/storage/datasets/yolo/metadata/v3/classes.json；classes 为必填参数，没有共享默认类别表。转换输出仍为 processed/v3，不能提前创建该输出目录。不同数据版本分别维护类别名称及顺序。
+
+## SWIFT 配置例外：模板 + 覆盖项
+
+SWIFT parameters 不再接受平铺模型超参数，改为 preset 和 overrides。模板及业务 Schema 在 ardic-swift-training 内，平台动态读取定义。合并完成后保存冻结参数，容器不重新读取模板。详见 [SWIFT_PRESETS.md](SWIFT_PRESETS.md)。YOLO 与数据转换模块格式不变。

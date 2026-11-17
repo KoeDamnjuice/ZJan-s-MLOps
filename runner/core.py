@@ -44,6 +44,9 @@ def descriptor(module):
 
 def schema(module):
     descriptor(module)
+    if module == 'swift':
+        from swift_presets import request_schema
+        return request_schema()
     result = read_json((ROOT/'modules'/module/'schema.json').read_text())
     Draft202012Validator.check_schema(result)
     return result
@@ -58,7 +61,10 @@ def defaults(value, definition):
     return value
 
 
-def normalize(module, config):
+def normalize(module, config, resolved=False):
+    if module == 'swift':
+        from swift_presets import resolve_request, validate_snapshot
+        return validate_snapshot(config) if resolved else resolve_request(config)
     definition = schema(module)
     result = defaults(copy.deepcopy(config), definition)
     errors = sorted(Draft202012Validator(definition).iter_errors(result), key=lambda e: str(list(e.absolute_path)))
