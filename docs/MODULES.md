@@ -18,7 +18,7 @@ JSON 文件路径相对于调用者当前目录；`run.sh` 本身可以从任何
 
 | 模块 | 参数文件示例 | 预设执行环境 |
 |---|---|---|
-| data_transference | configs/modules/data.json | yolo-dev |
+| data_transference | configs/modules/data.json | data-dev |
 | yolo | configs/modules/yolo.json | yolo-dev |
 | swift | configs/modules/swift.json | swift-dev |
 
@@ -130,3 +130,7 @@ epochs = params["epochs"]
 ## YOLO 参数唯一来源
 
 YOLO 当前全部受支持的运行参数显式列在 configs/modules/yolo.json 的 parameters 中，包含模型、数据、轮数、尺寸、批大小、设备、workers、seed、deterministic、patience、optimizer、lr0、project、name、exist_ok、cache、amp、pretrained。Schema 默认值也只属于平台；训练仓库不再维护另一份默认配置。原 project=runs/train 已转换为等价的宿主机绝对输出目录，其余原参数值保留。
+
+## 数据转换模块代码归属
+
+转换实现及单元测试位于独立仓库 ardic-data-transference。平台固定调度 data-dev 容器内的 scripts/prepare_data.py；该容器将独立仓库挂载到 /workspace，不分配 GPU。运行配置仍集中于平台，未复制到模块仓库。

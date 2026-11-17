@@ -133,3 +133,35 @@ services:
             - driver: nvidia
               device_ids: ["${SWIFT_GPU_ID:-1}"]
               capabilities: [gpu]
+  data-dev:
+    image: ${YOLO_IMAGE:?}
+    init: true
+    restart: unless-stopped
+    user: "${LOCAL_UID:?}:${LOCAL_GID:?}"
+    working_dir: /workspace
+    command: [sleep, infinity]
+    environment:
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/repositories/ardic-data-transference
+        target: /workspace
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/storage
+        target: ${ARDIC_ROOT:-/data/ardic}/storage
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ARDIC_ROOT:-/data/ardic}/logs
+        target: ${ARDIC_ROOT:-/data/ardic}/logs
+        bind: {create_host_path: false}
+      - type: bind
+        source: .
+        target: /platform
+        read_only: true
+    healthcheck:
+      test: [CMD, python, -c, "import os; assert os.path.isfile('/workspace/scripts/prepare_data.py')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3

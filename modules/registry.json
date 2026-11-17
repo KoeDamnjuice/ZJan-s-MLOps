@@ -2,7 +2,7 @@
   "data_transference": {
     "title": "Labelme 数据转换",
     "description": "Labelme 标注转 YOLO 检测数据集",
-    "service": "yolo-dev",
+    "service": "data-dev",
     "schema": "modules/data_transference/schema.json"
   },
   "yolo": {

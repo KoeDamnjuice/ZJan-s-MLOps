@@ -72,7 +72,7 @@ bash scripts/stop.sh
 
 ## YOLO 数据转换（Labelme → YOLO 检测）
 
-以下命令在服务器上执行。转换脚本位于平台仓库 `tools/yolo/scripts/prepare_data.py`，使用 YOLO 开发容器中的依赖。
+以下命令在服务器上执行。转换代码位于独立仓库 `/data/ardic/repositories/ardic-data-transference/scripts/prepare_data.py`，由独立的 CPU 容器 `data-dev` 执行。参数和调度仍由本平台管理。
 
 ### 1. 准备图片与标注
 
@@ -98,8 +98,8 @@ raw/
 cd /data/ardic/repositories/ardic-mlops-platform
 bash scripts/start.sh
 
-bash scripts/compose.sh exec -T yolo-dev \
-  python /platform/tools/yolo/scripts/prepare_data.py \
+bash scripts/compose.sh exec -T data-dev \
+  python scripts/prepare_data.py \
   --source /data/ardic/storage/datasets/yolo/raw \
   --output /data/ardic/storage/datasets/yolo/processed/v2 \
   --classes /platform/examples/yolo/classes.json \
@@ -162,3 +162,9 @@ runtime 构建复用 .env 中固定的已有镜像。完整安装配方为 docke
 tools/ 是从训练仓库集中迁入的辅助工具。部分历史工具会生成数据或配置，应先检查参数并选择新路径。测试配置在 tests/fixtures，正式模型示例在 examples。依赖升级统一修改 docker/ 下的清单。
 
 旧 `/data/zjan` 内容保留，旧开发容器停止但未删除；旧 MLflow 独立运行，新旧服务不会自动同步。历史 YOLO SQLite 数据单独保留在 storage/outputs/yolo-legacy-tracking。运行日志与验证记录放在 logs/platform。无用空目录已经清理，必要挂载目录和所有非空训练数据保留。
+
+## 独立数据转换模块
+
+`ardic-data-transference` 与三个原仓库并列，拥有自己的 Git 历史。转换实现和转换测试已从平台移出。平台只保留 data_transference 的参数定义、默认配置、Shell 入口及调度适配。推荐入口：`bash run.sh data_transference configs/modules/data.json`。data-dev 复用现有镜像中的 Python/Pillow，但不请求 GPU，不依赖训练仓库或 MLflow。
+
+合成数据生成工具 make_smoke.py 现在只生成原始样本和 data.json/yolo.json；先执行打印的数据转换命令，再执行训练命令。

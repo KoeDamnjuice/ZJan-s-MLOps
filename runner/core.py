@@ -100,7 +100,7 @@ def invocation(module, config, temp_config, platform=Path('/platform')):
     """Fixed executable mapping; user values never become a shell program."""
     params = config['parameters']
     if module == 'data_transference':
-        return ['python', str(platform/'tools/yolo/scripts/prepare_data.py'),
+        return ['python', 'scripts/prepare_data.py',
                 '--source', params['source'], '--output', params['output'], '--classes', params['classes'],
                 '--seed', str(params['seed']), '--ratios', *map(str, params['ratios'])]
     if module == 'yolo':

@@ -6,7 +6,6 @@ import shutil
 import uuid
 from PIL import Image, ImageDraw
 import ultralytics
-from prepare_data import convert
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--config',required=True,help='Platform YOLO module JSON')
@@ -28,7 +27,10 @@ for i in range(30):
     im.save(raw/f'{i}.png')
     (raw/f'{i}.json').write_text(json.dumps(dict(imagePath=f'{i}.png',imageWidth=128,imageHeight=128,
         shapes=[dict(label='synthetic',shape_type='rectangle',points=[[20,30],[60,70]])])))
-convert(raw,dataset/'processed',classes)
+data_config={'schema_version':1,'module':'data_transference','parameters':{
+    'source':str(raw),'output':str(dataset/'processed'),'classes':str(classes),
+    'seed':20261110,'ratios':[0.8,0.1,0.1]}}
+(metadata/'data.json').write_text(json.dumps(data_config,indent=2))
 models=Path('/data/ardic/storage/models/yolo/fixtures')/name
 models.mkdir(parents=True,exist_ok=False)
 model=models/'yolo11n.yaml'
@@ -37,4 +39,5 @@ config['parameters'].update(model=str(model),data=str(dataset/'processed/data.ya
     imgsz=128,batch=2,workers=0,name=name,amp=False,pretrained=False)
 output=metadata/'yolo.json'
 output.write_text(json.dumps(config,indent=2))
-print(f'Module config: {output}')
+print(f'First run data conversion: bash run.sh data_transference {metadata / "data.json"}')
+print(f'Then run training: bash run.sh yolo {output}')
