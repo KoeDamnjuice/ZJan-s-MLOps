@@ -62,3 +62,10 @@ systemctl --user restart zjan-mlops-web
 | GET | /api/submissions/{id} | 提交状态与启动日志 |
 
 POST 必须带 `X-MLOps-Client: web`，JSON 配置限制为 256 KiB。生产运行参数不会写回仓库。前端为无构建依赖的 HTML/CSS/JavaScript，后端仅新增 Python 标准库代码。
+## 语言与主题
+
+右上角可选择中文、日本語或 English，以及普通、暗黑、和风、中华主题。选择仅存储在当前浏览器的 localStorage，不修改服务器配置，也不会影响其他用户。
+
+语言切换覆盖页面导航、模块说明、参数标签、运行状态、操作提示和日期格式。JSON 参数键、输入值、路径、运行 ID 与原始训练日志保持原样；服务端原始报错保留技术内容。切换语言和主题不会清空尚未提交的表单。
+
+新增语言文案维护在 web/static/i18n.js；主题语义色和响应式布局维护在 web/static/themes.css。未来模块新增的自定义标签需要补充词典，未收录时显示模块提供的原始文案。

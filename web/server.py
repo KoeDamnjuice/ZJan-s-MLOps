@@ -161,7 +161,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {'status': read(folder/'status.json') if kind == 'jobs' else submission_state(folder),
                                        'config': read(folder/'config.json') or read(folder/'request.json'),
                                        'log': tail(folder/('output.log' if kind == 'jobs' else 'launcher.log'))})
-            files = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
+            files = {'/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/themes.css': ('themes.css', 'text/css; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
             if path in files:
                 file, mime = files[path]
                 return self.reply(200, (STATIC/file).read_bytes(), mime)

@@ -101,7 +101,7 @@ function setView(view) {
   $('page-subtitle').textContent=history?'查看真实任务状态、执行日志与冻结的运行配置。':'从数据准备到模型训练，在一个工作台中配置、运行与追踪。';
   document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
 }
-function date(value) { return value?new Date(typeof value==='number'?value*1000:value).toLocaleString('zh-CN',{hour12:false}):'—'; }
+function date(value) { return value?new Date(typeof value==='number'?value*1000:value).toLocaleString(window.MLOpsI18n?.locale || 'zh-CN',{hour12:false}):'—'; }
 function badge(value) { return `<span class="badge ${escape(value)}">● ${escape(labels[value]||value||'未知')}</span>`; }
 function renderJobs() {
   const mapped=new Set(state.jobs.map(j=>j.run_id));
@@ -170,3 +170,5 @@ async function init() {
   catch(error){$('global-error').textContent=`平台初始化失败：${error.message}。恢复连接后请刷新页面。`;$('global-error').classList.remove('hidden');$('launch').disabled=true;$('validate').disabled=true;$('connection').textContent='连接失败';}
 }
 init();
+
+window.addEventListener('mlops:language',()=>{ if(state.catalog.length) renderJobs(); });
