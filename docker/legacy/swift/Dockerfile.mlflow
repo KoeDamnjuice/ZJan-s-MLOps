@@ -1,8 +1,0 @@
-ARG TRAINING_IMAGE=zjan/ms-swift:4.6.0-torch2.10
-FROM ${TRAINING_IMAGE}
-ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-COPY requirements-mlflow.txt /opt/finetune/requirements-mlflow.txt
-RUN python -m pip install --no-cache-dir --index-url ${PIP_INDEX_URL} -c /opt/finetune/constraints.txt -r /opt/finetune/requirements-mlflow.txt \
-    && python -m pip check \
-    && python -m pip freeze > /opt/finetune/environment-mlflow.lock.txt
-CMD ["bash"]

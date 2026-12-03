@@ -1,167 +1,54 @@
-name: ardic-mlops
-x-dev: &dev
-  init: true
-  restart: unless-stopped
-  user: "${LOCAL_UID:?}:${LOCAL_GID:?}"
-  working_dir: /workspace
-  command: [sleep, infinity]
-  stdin_open: true
-  tty: true
-  depends_on:
-    mlflow: {condition: service_healthy}
-  healthcheck:
-    test: [CMD, python, -c, "import os; assert os.path.isfile('/workspace/scripts/train.py')"]
-    interval: 30s
-    timeout: 10s
-    retries: 3
+name: mlops-infrastructure
 services:
   mlflow:
-    image: ${SWIFT_IMAGE:?}
+    image: ${MLFLOW_IMAGE:?}
+    container_name: mlops-tracking
     init: true
     restart: unless-stopped
     user: "${LOCAL_UID:?}:${LOCAL_GID:?}"
-    environment: {HOME: /tmp, USER: zjan, LOGNAME: zjan}
+    environment:
+      HOME: /tmp
+    entrypoint: mlflow
+    command: [server, --host, 0.0.0.0, --port, "5000", --workers, "1", --backend-store-uri, "sqlite:////mlflow/mlflow.db", --artifacts-destination, /mlflow/artifacts, --allowed-hosts, "localhost:*,127.0.0.1:*,mlflow:*,mlops-tracking:*"]
     ports: ["127.0.0.1:${MLFLOW_PORT:-15052}:5000"]
     volumes:
       - type: bind
         source: ${ARDIC_ROOT:-/data/ardic}/storage/outputs/mlflow
         target: /mlflow
         bind: {create_host_path: false}
-    command: [mlflow, server, --host, 0.0.0.0, --port, "5000", --workers, "1", --backend-store-uri, "sqlite:////mlflow/mlflow.db", --artifacts-destination, /mlflow/artifacts, --allowed-hosts, "localhost:*,127.0.0.1:*,mlflow:*"]
+    networks:
+      tracking:
+        aliases: [mlflow]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=5)"]
-      interval: 10s
+      interval: 5s
       timeout: 8s
-      retries: 12
+      retries: 20
       start_period: 15s
-  yolo-dev:
-    <<: *dev
-    image: ${YOLO_IMAGE:?}
-    build:
-      context: .
-      dockerfile: docker/yolo.Dockerfile
-      target: runtime
-      args:
-        RUNTIME_IMAGE: ${YOLO_RUNTIME_IMAGE:?}
-    shm_size: 4gb
-    environment:
-      HOME: "/workspace/cache"
-      USER: "zjan"
-      LOGNAME: "zjan"
-      MLFLOW_TRACKING_URI: "http://mlflow:5000"
-      YOLO_CONFIG_DIR: "/workspace/cache/ultralytics"
-      MPLCONFIGDIR: "/workspace/cache/matplotlib"
-    volumes:
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/repositories/ardic-yolo-training
-        target: /workspace
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/storage
-        target: ${ARDIC_ROOT:-/data/ardic}/storage
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/logs
-        target: ${ARDIC_ROOT:-/data/ardic}/logs
-        bind: {create_host_path: false}
-      - type: bind
-        source: .
-        target: /platform
-        bind: {create_host_path: false}
-        read_only: true
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              device_ids: ["${YOLO_GPU_ID:-0}"]
-              capabilities: [gpu]
-  swift-dev:
-    <<: *dev
-    image: ${SWIFT_IMAGE:?}
-    build:
-      context: .
-      dockerfile: docker/swift.Dockerfile
-      target: runtime
-      args:
-        RUNTIME_IMAGE: ${SWIFT_RUNTIME_IMAGE:?}
-    shm_size: 16gb
-    environment:
-      HOME: "/workspace/cache/home"
-      USER: "zjan"
-      LOGNAME: "zjan"
-      MLFLOW_TRACKING_URI: "http://mlflow:5000"
-      HF_HOME: "/workspace/cache/huggingface"
-      MODELSCOPE_CACHE: "/workspace/cache/modelscope"
-      TORCH_HOME: "/workspace/cache/torch"
-      TRITON_CACHE_DIR: "/workspace/cache/triton"
-      TORCH_EXTENSIONS_DIR: "/workspace/cache/extensions"
-      TORCHINDUCTOR_CACHE_DIR: "/workspace/cache/inductor"
-      TOKENIZERS_PARALLELISM: "false"
-      NPROC_PER_NODE: "1"
-      NNODES: "1"
-      NODE_RANK: "0"
-      MASTER_ADDR: "127.0.0.1"
-      MASTER_PORT: "29521"
-      MLFLOW_EXPERIMENT_NAME: "ardic-swift-training"
-      HF_MLFLOW_LOG_ARTIFACTS: "0"
-    ulimits:
-      memlock: -1
-      stack: 67108864
-    volumes:
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/repositories/ardic-swift-training
-        target: /workspace
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/storage
-        target: ${ARDIC_ROOT:-/data/ardic}/storage
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/logs
-        target: ${ARDIC_ROOT:-/data/ardic}/logs
-        bind: {create_host_path: false}
-      - type: bind
-        source: .
-        target: /platform
-        bind: {create_host_path: false}
-        read_only: true
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              device_ids: ["${SWIFT_GPU_ID:-1}"]
-              capabilities: [gpu]
-  data-dev:
-    image: ${YOLO_IMAGE:?}
+  history:
+    image: ${MLFLOW_HISTORY_IMAGE:?}
+    container_name: mlops-history
     init: true
     restart: unless-stopped
     user: "${LOCAL_UID:?}:${LOCAL_GID:?}"
-    working_dir: /workspace
-    command: [sleep, infinity]
     environment:
       HOME: /tmp
-      PYTHONDONTWRITEBYTECODE: "1"
+    entrypoint: mlflow
+    command: [ui, --host, 0.0.0.0, --port, "5000", --backend-store-uri, "sqlite:////workspace/tracking/mlflow.db"]
+    ports: ["127.0.0.1:${MLFLOW_HISTORY_PORT:-15051}:5000"]
     volumes:
+      # Historical artifact URIs use this container path; only data is mounted.
       - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/repositories/ardic-data-transference
-        target: /workspace
+        source: ${ARDIC_ROOT:-/data/ardic}/storage/outputs/mlflow-history
+        target: /workspace/tracking
         bind: {create_host_path: false}
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/storage
-        target: ${ARDIC_ROOT:-/data/ardic}/storage
-        bind: {create_host_path: false}
-      - type: bind
-        source: ${ARDIC_ROOT:-/data/ardic}/logs
-        target: ${ARDIC_ROOT:-/data/ardic}/logs
-        bind: {create_host_path: false}
-      - type: bind
-        source: .
-        target: /platform
-        read_only: true
+    networks: [tracking]
     healthcheck:
-      test: [CMD, python, -c, "import os; assert os.path.isfile('/workspace/scripts/prepare_data.py')"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=5)"]
+      interval: 5s
+      timeout: 8s
+      retries: 20
+      start_period: 15s
+networks:
+  tracking:
+    name: mlops-tracking

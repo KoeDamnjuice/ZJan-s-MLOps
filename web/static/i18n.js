@@ -22,6 +22,20 @@ const entries = [
 ['SWIFT 模板名称','SWIFT テンプレート名','SWIFT preset'],['本地模型路径或模型 ID','ローカルモデルパス / モデル ID','Local model path or model ID'],['模型架构类型','モデルのアーキテクチャ','Model architecture'],['对话模板','会話テンプレート','Chat template'],['训练数据集','学習データセット','Training dataset'],['验证数据集','検証データセット','Validation dataset'],['本次训练输出目录','今回の学習出力先','Run output directory'],['微调方式','微調整方法','Fine-tuning method'],['LoRA 目标模块','LoRA 対象モジュール','LoRA target modules'],['LoRA rank','LoRA ランク','LoRA rank'],['LoRA alpha','LoRA アルファ','LoRA alpha'],['计算精度','計算精度','Compute precision'],['注意力实现','Attention の実装','Attention implementation'],['最大序列长度','最大系列長','Maximum sequence length'],['最大训练步数','最大学習ステップ数','Maximum training steps'],['单卡训练批大小','GPU ごとの学習バッチサイズ','Training batch size per GPU'],['单卡验证批大小','GPU ごとの検証バッチサイズ','Evaluation batch size per GPU'],['梯度累积步数','勾配累積ステップ数','Gradient accumulation steps'],['学习率','学習率','Learning rate'],['梯度检查点','勾配チェックポイント','Gradient checkpointing'],['保存间隔','保存間隔','Save interval'],['评估间隔','評価間隔','Evaluation interval'],['指标记录间隔','指標記録間隔','Logging interval'],['最多保存检查点','保存するチェックポイント数','Maximum saved checkpoints'],['数据处理进程数','データ処理ワーカー数','Data processing workers'],['显式指定唯一输出目录','一意の出力先を明示指定','Explicit unique output directory'],['使用 Hugging Face','Hugging Face を使用','Use Hugging Face'],['量化方法','量子化方式','Quantization method'],['量化位数','量子化ビット数','Quantization bits'],['额外指标报告器','追加の指標レポーター','Additional metric reporters'],['实验显示名称','実験の表示名','Experiment display name'],['启用 BF16','BF16 を有効化','Enable BF16'],['启用 FP16','FP16 を有効化','Enable FP16'],['CPU 训练','CPU で学習','CPU training'],['分布式通信后端','分散通信バックエンド','Distributed backend'],['DeepSpeed 配置','DeepSpeed 設定','DeepSpeed configuration'],['恢复检查点路径','再開するチェックポイントのパス','Resume checkpoint path'],
 ['状态刷新失败：','状態の更新に失敗：','Status refresh failed: '],['。请检查 SSH 隧道；当前页面保留上次数据。','。SSH トンネルを確認してください。前回のデータを表示しています。','. Check the SSH tunnel; the last available data is shown.'],['平台初始化失败：','初期化に失敗：','Platform initialization failed: '],['。恢复连接后请刷新页面。','。接続復旧後、ページを再読み込みしてください。','. Reload the page after reconnecting.']
 ];
+entries.push(
+['创建模块','モジュールを作成','Create module'],['编辑所选模块','選択したモジュールを編集','Edit selected module'],
+['自定义模块','カスタムモジュール','Custom module'],['模块名称','モジュール名','Module name'],['说明','説明','Description'],
+['服务器代码仓目录','サーバー上のリポジトリ','Server repository directory'],['发现仓库配置','設定を検出','Discover configuration'],
+['启动脚本（仓库相对路径）','起動スクリプト（相対パス）','Startup script (relative path)'],
+['参数文件（仓库相对路径）','設定ファイル（相対パス）','Parameter file (relative path)'],
+['JSON Schema（可选，相对路径）','JSON Schema（任意、相対パス）','JSON Schema (optional, relative path)'],
+['保存模块','モジュールを保存','Save module'],['移除模块','モジュールを削除','Remove module'],['执行结果','実行結果','Results'],
+['由项目参数和启动脚本管理','プロジェクト側で管理','Managed by the project'],
+['项目仓库中的参数文件','リポジトリ内の設定ファイル','Configuration in the project repository'],
+['模块由使用者创建与保存','ユーザーが作成・保存したモジュール','Modules created and saved by users'],
+['尚未保存模块。点击“创建模块”，连接你自己的代码仓。','モジュールがありません。「モジュールを作成」からリポジトリを登録してください。','No saved modules. Choose Create module to connect your repository.']
+);
+entries.push(['运行镜像','実行イメージ','Container image'],['刷新镜像列表','イメージ一覧を更新','Refresh images'],['请选择服务器已加载的镜像','ロード済みイメージを選択','Select a locally installed image'],['GPU 编号（留空为 CPU）','GPU ID（空欄は CPU）','GPU IDs (empty for CPU)'],['共享内存','共有メモリ','Shared memory'],['容器网络','コンテナネットワーク','Container network'],['额外数据挂载（JSON 数组）','追加マウント（JSON 配列）','Additional mounts (JSON array)']);
 const translations = new Map(entries.map(([zh,ja,en])=>[zh,{ja,en}]));
 translations.set('。',{ja:'。',en:'.'});
 // Close actions and boolean choices share a Chinese label; use context below.
@@ -52,7 +66,7 @@ function apply(){
   const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while(walk.nextNode()){
     const node=walk.currentNode;
-    if(!node.parentElement?.closest('script,style,pre,code,textarea,#language-select')&&node.textContent.trim())update(node,'text',()=>node.textContent,v=>node.textContent=v);
+    if(!node.parentElement?.closest('script,style,pre,code,textarea,#language-select,[translate=no]')&&node.textContent.trim())update(node,'text',()=>node.textContent,v=>node.textContent=v);
   }
   document.querySelectorAll('[aria-label],[placeholder],[title]').forEach(el=>{
     if(el.closest('pre,code,textarea'))return;

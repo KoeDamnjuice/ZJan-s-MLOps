@@ -1,9 +1,0 @@
-{
-  "schema_version": 1,
-  "module": "data_transference",
-  "parameters": {
-    "source": "/data/ardic/storage/datasets/yolo/raw",
-    "output": "/data/ardic/storage/datasets/yolo/processed/v3",
-    "classes": "/data/ardic/storage/datasets/yolo/metadata/v3/classes.json"
-  }
-}

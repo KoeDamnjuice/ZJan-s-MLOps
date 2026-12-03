@@ -15,12 +15,12 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'runner'))
-from core import registry, schema, normalize, read_json
-JOBS = Path(os.environ.get('ARDIC_JOB_ROOT', '/data/ardic/logs/platform/jobs'))
+from generic import registry, catalog_item, prepare, discover, update_module, remove_module, read_json, STATE
+JOBS = Path(os.environ.get('ARDIC_JOB_ROOT', str(STATE/'jobs')))
+PORT = int(os.environ.get('MLOPS_PORT', '18780'))
 SUBMISSIONS = JOBS.parent / 'web-submissions'
 STATIC = Path(__file__).parent / 'static'
 ID = re.compile(r'^[A-Za-z0-9_-]{1,100}$')
-CONFIG_NAMES = {'data_transference': 'data', 'yolo': 'yolo', 'swift': 'swift'}
 
 
 def read(path, default=None):
@@ -45,6 +45,14 @@ def tail(path, limit=65536):
             return stream.read().decode('utf-8', 'replace')
     except OSError:
         return ''
+
+
+def job_state(state):
+    if state and state.get('state') == 'running' and state.get('pid'):
+        try: os.kill(state['pid'], 0)
+        except ProcessLookupError:
+            state = dict(state, state='interrupted', error='执行器已退出；请核验项目进程后再运行')
+    return state
 
 
 def submission_state(folder):
@@ -73,8 +81,8 @@ def worker(key):
     request = read(folder/'request.json')
     try:
         with (folder/'launcher.log').open('w') as log:
-            result = subprocess.run([sys.executable, str(ROOT/'runner/cli.py'), request['module'], '-'],
-                                    input=json.dumps(request), text=True, stdout=log, stderr=subprocess.STDOUT,
+            result = subprocess.run([sys.executable, str(ROOT/'runner/cli.py'), '--snapshot', str(folder/'snapshot.json')],
+                                    stdin=subprocess.DEVNULL, text=True, stdout=log, stderr=subprocess.STDOUT,
                                     cwd=ROOT)
         state.update(state='succeeded' if result.returncode == 0 else 'failed', exit_code=result.returncode)
     except Exception as error:
@@ -88,7 +96,7 @@ def submit(body):
     if not isinstance(key, str) or not ID.fullmatch(key):
         raise ValueError('无效的提交标识')
     request = body['config']
-    normalize(request['module'], request)
+    snapshot = prepare(request['module'], request['parameters'])
     SUBMISSIONS.mkdir(parents=True, exist_ok=True)
     with (SUBMISSIONS/'.submit.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -99,6 +107,7 @@ def submit(body):
             return submission_state(folder)
         folder.mkdir()
         save(folder/'request.json', request)
+        save(folder/'snapshot.json', snapshot)
         state = {'submission_id': key, 'module': request['module'], 'state': 'starting', 'created_at': time.time()}
         save(folder/'status.json', state)
         try:
@@ -127,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def trusted(self):
         host = self.headers.get('Host', '')
-        if host not in ('localhost:18780', '127.0.0.1:18780'):
+        if host not in (f'localhost:{PORT}', f'127.0.0.1:{PORT}'):
             return False
         origin = self.headers.get('Origin')
         return origin is None or origin == 'http://' + host
@@ -140,14 +149,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/catalog':
                 result = []
                 for key, desc in registry().items():
-                    item = dict(desc, id=key, schema=schema(key), config=read(ROOT/'configs/modules'/f'{CONFIG_NAMES.get(key,key)}.json'))
-                    if key == 'swift':
-                        from swift_presets import list_presets
-                        item['presets'] = list_presets()
-                    result.append(item)
+                    try: result.append(catalog_item(desc))
+                    except (OSError, ValueError) as error:
+                        result.append(dict(desc, definition=desc, error=str(error)))
                 return self.reply(200, {'modules': result})
+            if path == '/api/runtime':
+                from containers import inventory
+                return self.reply(200, inventory())
             if path == '/api/jobs':
                 rows = [read(p) for p in JOBS.glob('*/status.json')]
+                rows = [job_state(v) for v in rows if v]
                 rows = sorted([v for v in rows if v], key=lambda v: v.get('started_at', ''), reverse=True)[:100]
                 pending = [submission_state(p.parent) for p in SUBMISSIONS.glob('*/status.json')]
                 pending = sorted(pending, key=lambda v: v.get('created_at', 0), reverse=True)[:100]
@@ -158,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
                 folder = (JOBS if kind == 'jobs' else SUBMISSIONS)/key
                 if not folder.is_dir():
                     return self.reply(404, {'error': '任务不存在'})
-                return self.reply(200, {'status': read(folder/'status.json') if kind == 'jobs' else submission_state(folder),
+                return self.reply(200, {'status': job_state(read(folder/'status.json')) if kind == 'jobs' else submission_state(folder),
                                        'config': read(folder/'config.json') or read(folder/'request.json'),
                                        'log': tail(folder/('output.log' if kind == 'jobs' else 'launcher.log'))})
             files = {'/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/themes.css': ('themes.css', 'text/css; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
@@ -179,7 +190,14 @@ class Handler(BaseHTTPRequestHandler):
             body = read_json(self.rfile.read(size).decode())
             if self.path == '/api/validate':
                 config = body['config']
-                return self.reply(200, {'config': normalize(config['module'], config)})
+                return self.reply(200, {'config': prepare(config['module'], config['parameters'])['config']})
+            if self.path == '/api/discover':
+                return self.reply(200, discover(body['repository']))
+            if self.path == '/api/modules':
+                return self.reply(200, update_module(body['module'], body.get('expected')))
+            if self.path == '/api/modules/remove':
+                remove_module(body['id'], body['expected'])
+                return self.reply(200, {'removed': body['id']})
             if self.path == '/api/jobs':
                 return self.reply(202, submit(body))
             return self.reply(404, {'error': 'Not found'})
@@ -198,12 +216,12 @@ if __name__ == '__main__':
             raise SystemExit('invalid submission')
         worker(args.worker)
     else:
-        server = ThreadingHTTPServer(('127.0.0.1', 18780), Handler)
+        server = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
         # sg retains a parent process; tell systemd which PID actually serves HTTP.
         address = os.environ.get('NOTIFY_SOCKET')
         if address:
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notification:
                 notification.connect('\0'+address[1:] if address.startswith('@') else address)
                 notification.sendall(f'READY=1\nMAINPID={os.getpid()}'.encode())
-        print('ZJan\'s MLOps: http://127.0.0.1:18780', flush=True)
+        print(f'ZJan MLOps: http://127.0.0.1:{PORT}', flush=True)
         server.serve_forever()

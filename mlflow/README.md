@@ -1,7 +1,20 @@
-# MLflow belongs to the platform
+# 公共实验服务
 
-服务定义与启动参数集中在根目录 compose.yaml 的 mlflow 服务；数据库与产物保存在 /data/ardic/storage/outputs/mlflow，代码仓库不存放运行数据。
+本目录不包含训练或指标上报实现。项目在自己的参数中决定是否启用 MLflow。
 
-train_yolo.py、yolo_tracking.py 负责 YOLO 指标、来源和模型产物；train_swift.py 为基础训练入口注入报告配置，并记录训练仓库和平台仓库的 Git 提交号。
+| 服务 | 镜像 | 服务器地址 | 数据目录 |
+|---|---|---|---|
+| 公共追踪 | 官方 MLflow 3.18.0 | 127.0.0.1:15052 | /data/ardic/storage/outputs/mlflow |
+| 历史查询（暂保留原服务） | 原有 MLflow 3.1.4 环境 | 127.0.0.1:15051 | /data/zjan/ardic-yolo-training/tracking |
 
-从平台根目录使用 bash run.sh yolo configs/modules/yolo.json 或 bash run.sh swift configs/modules/swift.json。YOLO 参数只由平台维护；基础脚本必须显式接收外部参数文件。
+历史服务保留独立旧数据库及其原版本，不升级原库。原始数据库和产物另有备份。端口 5000 的重复旧服务退役。
+
+任务模块选择 mlops-tracking 网络后，项目使用 http://mlflow:5000 上报。公共服务已使用独立官方镜像，不挂载项目源码、不请求 GPU；旧历史服务暂保留，待同版本独立镜像就绪后切换。
+
+本机查看公共 MLflow：
+
+```bash
+ssh -N -L 15052:127.0.0.1:15052 zjan@10.199.226.22
+```
+
+然后访问 http://127.0.0.1:15052。实验列表中的项目名属于保留的历史数据，不是平台的内置模块。
