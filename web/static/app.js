@@ -1,3 +1,85 @@
+// Display-only snapshot renderer. Never writes to the training log or process.
+function renderTrainingLog(raw) {
+  const progress = new Map();
+  const rows = [[]];
+  let row = 0, col = 0;
+  const line = () => rows[row] || (rows[row] = []);
+  function write(text) {
+    // A deliberately small terminal subset: CR, LF, BS, TAB and CSI erase line.
+    // Cursor-up is ignored: merged workers must not erase earlier diagnostics.
+    const tokens = text.match(/\x1b\[[0-?]*[ -/]*[@-~]|[\s\S]/gu) || [];
+    for (const token of tokens) {
+      if (token.startsWith('\x1b[')) {
+        if (/^\x1b\[(?:0)?K$/.test(token)) line().length = col;
+        else if (token === '\x1b[2K') rows[row] = [];
+        else if (token === '\x1b[1K') { for(let i=0;i<=col;i++) line()[i]=' '; }
+      } else if (token === '\r') col = 0;
+      else if (token === '\n') { row++; col = 0; line(); }
+      else if (token === '\b') col = Math.max(0, col-1);
+      else if (token === '\t') { const end = col + 8-col%8; while(col<end) line()[col++]=' '; }
+      else if (token >= ' ' && token !== '\x7f') line()[col++] = token;
+    }
+  }
+  // Strip ANSI styling/OSC commands before recognition. Keep erase-line CSI.
+  const clean = String(raw).replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[A-JL-~]/g, '');
+  // CRLF is a newline; bare CR is a refresh. Complete snapshots are replayed
+  // on each poll, so a moving 64 KiB tail cannot duplicate old progress.
+  let previousProgress = false;
+  for (const part of clean.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g) || []) {
+    if (!part) continue;
+    const ending = part.match(/(?:\r\n|\r|\n)$/)?.[0] || '';
+    const body = ending ? part.slice(0, -ending.length) : part;
+    const match = body.match(/^(\[(?:rank\s*\d+|\d+)\]:?\s*)?([^\r\n|]*?)\s*\d{1,3}%\|[^|\r\n]*\|\s*\d+\s*\/\s*\d+\s*\[[^\]\r\n]*\]/i);
+    if (match) {
+      const key = (match[1] || '') + match[2].trim();
+      progress.set(key, match[0].trim());
+      // Preserve diagnostics appended by another worker to the same line.
+      const suffix = body.slice(match[0].length).trimStart();
+      if (suffix) { if(line().length) write('\n'); write(suffix + '\n'); }
+      previousProgress = true;
+    } else if (previousProgress && !body.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trim()) {
+      // tqdm's spaces + CR clear its progress row, not the diagnostic row.
+    } else {
+      if (previousProgress && line().length) write('\n');
+      write(body + ending);
+      previousProgress = false;
+    }
+  }
+  return {text: rows.map(r => Array.from({length:r.length}, (_,i)=>r[i] || ' ').join('').trimEnd()).join('\n'),
+    progress: Array.from(progress.values()).join('\n')};
+}
+
+let trainingLogSnapshot = '';
+function showTrainingLog(raw) {
+  trainingLogSnapshot = raw;
+  const terminal = document.getElementById('job-log');
+  if (!document.getElementById('job-log-raw')) {
+    const controls = document.createElement('div');
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox'; checkbox.id = 'job-log-raw';
+    checkbox.addEventListener('change', () => showTrainingLog(trainingLogSnapshot));
+    label.append(checkbox, document.createTextNode(' 原始日志 / Raw log (\\r 可见)'));
+    const note = document.createElement('p');
+    note.textContent = '进度条按名称 / rank 刷新；无 rank 的多进程输出无法完整拆分。原始视图保留交错顺序。';
+    const progress = document.createElement('pre');
+    progress.id = 'job-log-progress'; progress.className = 'terminal';
+    progress.style.maxHeight = '160px';
+    progress.setAttribute('aria-label', 'Latest progress in log snapshot');
+    controls.append(label, note, progress); terminal.before(controls);
+  }
+  const follow = terminal.scrollHeight-terminal.clientHeight-terminal.scrollTop < 32;
+  const rawMode = document.getElementById('job-log-raw').checked;
+  const rendered = renderTrainingLog(raw);
+  const progress = document.getElementById('job-log-progress');
+  progress.hidden = rawMode || !rendered.progress;
+  progress.textContent = rendered.progress;
+  const text = rawMode ? raw.replace(/\r/g, '\\r').replace(/\x1b/g, '\\x1b') : rendered.text;
+  if (terminal.textContent !== text) terminal.textContent = text;
+  if (follow) terminal.scrollTop = terminal.scrollHeight;
+}
+
 'use strict';
 const $ = id => document.getElementById(id);
 const state = {catalog: [], module: null, drafts: {}, fields: [], json: false, jobs: [], submissions: [], detail: null, busy: false};
@@ -30,7 +112,7 @@ function currentConfig() {
   for(const field of state.fields) {
     const raw=$(field.id).value;
     let value;
-    if(raw !== '' || field.type==='string') {
+    if(raw !== '' || (field.type==='string' && !field.omitEmpty)) {
       if(field.json) { try { value=JSON.parse(raw); } catch { throw new Error(`${field.path.join('.')}: 请输入有效 JSON`); } }
       else if(['integer','number'].includes(field.type)) { value=Number(raw); if(!Number.isFinite(value)) throw new Error('请输入有效数字'); }
       else if(field.type==='boolean') value=raw==='true';
@@ -43,7 +125,7 @@ function currentConfig() {
 function renderFields(config, definition, path=[]) {
   let html='';
   for(const [key,prop] of Object.entries(definition.properties || {})) {
-    
+
     const keys=[...path,key], value=getPath(config,keys);
     if(prop.type==='object' && prop.properties) {
       const name={parameters:'任务参数',runtime:'运行设置',overrides:'模板参数覆盖 · 留空沿用模板'}[key] || prop.title || key;
@@ -52,7 +134,11 @@ function renderFields(config, definition, path=[]) {
     }
     const id=`field-${state.fields.length}`, type=prop.type;
     const asJson=Array.isArray(type)||['array','object'].includes(type);
-    state.fields.push({id,path:keys,type,json:asJson});
+    // Optional strings that reject empty values must be absent when left blank.
+    // Keep required fields and valid empty strings for normal schema validation.
+    const omitEmpty=!definition.required?.includes(key) && prop.const===undefined &&
+      (prop.minLength>0 || (prop.enum && !prop.enum.includes('')));
+    state.fields.push({id,path:keys,type,json:asJson,omitEmpty});
     let control;
     const choices=prop.enum;
     if(choices || type==='boolean') {
@@ -75,7 +161,7 @@ function renderForm() {
   $('config-form').innerHTML=renderFields(state.drafts[state.module],item.schema);
   $('module-label').textContent=item.title;
   $('summary-module').textContent=item.title;
-  $('summary-service').textContent=item.image+' · '+(item.gpus?'GPU '+item.gpus:'CPU');
+  $('summary-service').textContent=item.resolved_runtime.image+' · '+item.resolved_runtime.gpu.mode;
   $('config-hint').textContent='参数文件：'+item.definition.config;
   $('json-input').value=stringify(state.drafts[state.module]);
   markDirty();
@@ -87,12 +173,12 @@ function markDirty() {
 }
 function switchModule(id) {
   if(state.busy) return;
-  try { if(moduleInfo(state.module) && !moduleInfo(state.module).error) state.drafts[state.module]=currentConfig(); } catch(error) { notify(error.message); return; }
+  try { if(moduleInfo(state.module) && !moduleInfo(state.module).error) { state.drafts[state.module]=currentConfig(); } } catch(error) { notify(error.message); return; }
   state.module=id;
   renderModules();renderForm();setView('studio');
 }
 function renderModules() {
-  $('module-grid').innerHTML=state.catalog.map(m=>`<button class="module-card ${m.id===state.module?'selected':''}" data-module="${escape(m.id)}"><span class="module-check">✓</span><div class="module-icon">${icons[m.id]||'◈'}</div><h3 translate="no">${escape(m.title)}</h3><p>${escape(m.error||m.description)}</p><div class="module-meta"><span>${escape(m.image||'请选择镜像')}</span><span>独立环境 ↗</span></div></button>`).join('') || '<p class=empty>尚未保存模块。点击“创建模块”，连接你自己的代码仓。</p>';
+  $('module-grid').innerHTML=state.catalog.map(m=>`<button class="module-card ${m.id===state.module?'selected':''}" data-module="${escape(m.id)}"><span class="module-check">✓</span><div class="module-icon">${icons[m.id]||'◈'}</div><h3 translate="no">${escape(m.title)}</h3><p>${escape(m.error||m.description)}</p><div class="module-meta"><span>${escape(m.resolved_runtime?.image||m.image||'请选择镜像')}</span><span>独立环境 ↗</span></div></button>`).join('') || '<p class=empty>尚未保存模块。点击“创建模块”，连接你自己的代码仓。</p>';
   $('side-modules').innerHTML=state.catalog.map(m=>`<button class="side-module ${m.id===state.module?'active':''}" data-module="${escape(m.id)}" translate="no">${escape(m.title)}</button>`).join('');
   document.querySelectorAll('[data-module]').forEach(el=>el.onclick=()=>switchModule(el.dataset.module));
 }
@@ -106,14 +192,21 @@ function setView(view) {
 }
 function date(value) { return value?new Date(typeof value==='number'?value*1000:value).toLocaleString(window.MLOpsI18n?.locale || 'zh-CN',{hour12:false}):'—'; }
 function badge(value) { return `<span class="badge ${escape(value)}">● ${escape(labels[value]||value||'未知')}</span>`; }
+function mlflowUrl() {
+  const url=new URL(window.location.href);
+  url.port='15052';url.pathname='/';url.search='';url.hash='';
+  return url.href;
+}
+labels.stopped='已停止';
+const pendingRunActions = new Set();
 function renderJobs() {
   const mapped=new Set(state.jobs.map(j=>j.run_id));
   const submissions=state.submissions.filter(s=>!mapped.has(s.run_id)).map(s=>({...s,kind:'submissions',id:s.submission_id,started_at:s.created_at}));
   const rows=[...submissions,...state.jobs.map(j=>({...j,kind:'jobs',id:j.run_id}))];
   rows.sort((a,b)=>new Date(typeof b.started_at==='number'?b.started_at*1000:b.started_at)-new Date(typeof a.started_at==='number'?a.started_at*1000:a.started_at));
   const filter=$('filter').value;
-  const filtered=rows.filter(j=>filter==='all'||(filter==='running'?['running','starting'].includes(j.state):filter==='failed'?['failed','interrupted'].includes(j.state):j.state===filter));
-  $('jobs-body').innerHTML=filtered.map(j=>`<tr><td>${escape(j.id)}</td><td>${escape(j.title||moduleInfo(j.module)?.title||j.module)}<small>${escape(j.service||moduleInfo(j.module)?.service||'')}</small></td><td>${badge(j.state)}</td><td>${escape(date(j.started_at))}</td><td><button class="text-button" data-job="${escape(j.id)}" data-kind="${j.kind}">查看日志 →</button></td></tr>`).join('');
+  const filtered=rows.filter(j=>filter==='all'||(filter==='running'?['running','starting'].includes(j.state):filter==='failed'?['failed','interrupted','stopped'].includes(j.state):j.state===filter));
+  $('jobs-body').innerHTML=filtered.map(j=>`<tr><td>${escape(j.id)}</td><td>${escape(j.title||moduleInfo(j.module)?.title||j.module)}<small>${escape(j.service||moduleInfo(j.module)?.service||'')}</small></td><td>${badge(j.state)}</td><td>${escape(date(j.started_at))}</td><td><button class="text-button" data-job="${escape(j.id)}" data-kind="${j.kind}">查看日志 →</button><button class="text-button" data-run-config="${escape(j.id)}" data-kind="${j.kind}">运行参数</button>${j.state==='succeeded'?`<a class="text-button mlflow-link" href="${escape(mlflowUrl())}" target="_blank" rel="noopener noreferrer">MLflow ↗</a>`:''}</td><td class="run-controls">${['restart','stop','delete'].map(action=>`<button class="run-action ${action}" data-run-action="${action}" data-id="${escape(j.id)}" data-kind="${j.kind}" ${pendingRunActions.has(j.kind+'/'+j.id)||(action==='stop'?!['starting','running','interrupted'].includes(j.state):['starting','running'].includes(j.state))?'disabled':''}>${{restart:'重启',stop:'停止',delete:'删除'}[action]}</button>`).join('')}</td></tr>`).join('');
   $('empty').classList.toggle('hidden',filtered.length>0);
   $('jobs-count').textContent=rows.length;$('nav-count').textContent=rows.length;
   $('stat-running').textContent=rows.filter(j=>['running','starting'].includes(j.state)).length;
@@ -121,6 +214,40 @@ function renderJobs() {
   $('stat-last').textContent=rows.length?(labels[rows[0].state]||rows[0].state):'暂无运行';
   $('stat-last-date').textContent=rows.length?date(rows[0].started_at):'启动第一个模块任务';
   document.querySelectorAll('[data-job]').forEach(el=>el.onclick=()=>openJob(el.dataset.kind,el.dataset.job));
+  document.querySelectorAll('[data-run-config]').forEach(el=>el.onclick=()=>openRunConfig(el.dataset.kind,el.dataset.runConfig));
+  document.querySelectorAll('[data-run-action]').forEach(el=>el.onclick=()=>runAction(el.dataset.kind,el.dataset.id,el.dataset.runAction));
+}
+async function runAction(kind,id,action) {
+  const key=kind+'/'+id;
+  if(pendingRunActions.has(key)) return;
+  const messages={restart:'按原参数新建一次运行？已有输出目录仍受项目保护，不会自动清空。',stop:'停止此任务？未保存的训练进度可能丢失。',delete:'删除此运行记录？日志和训练输出文件会保留。'};
+  if(!window.confirm((window.MLOpsI18n?.translate(messages[action])||messages[action])+'\n'+id)) return;
+  pendingRunActions.add(key);renderJobs();
+  try {
+    const body=action==='restart'?{request_id:crypto.randomUUID()}:{};
+    await api(`/api/${kind}/${encodeURIComponent(id)}/${action}`,body);
+    notify({restart:'已提交重启任务',stop:'任务已停止',delete:'运行记录已删除'}[action]);
+    if(action==='delete' && state.detail?.id===id) { $('job-dialog').close();state.detail=null; }
+  } catch(error) { notify(error.message); }
+  finally { pendingRunActions.delete(key);await refresh(); }
+}
+async function openRunConfig(kind,id) {
+  const selected={kind,id};
+  state.configDetail=selected;
+  $('run-config-id').textContent=id;
+  $('run-config-json').textContent='';
+  $('run-config-message').textContent='正在读取运行参数…';
+  $('run-config-dialog').showModal();
+  try {
+    const detail=await api(`/api/${kind}/${encodeURIComponent(id)}`);
+    if(state.configDetail!==selected || !$('run-config-dialog').open) return;
+    const config=kind==='submissions'?detail.config?.parameters:detail.config;
+    $('run-config-message').textContent=config==null?'该记录未保存运行参数。':'';
+    $('run-config-json').textContent=config==null?'':stringify(config);
+  } catch(error) {
+    if(state.configDetail!==selected || !$('run-config-dialog').open) return;
+    $('run-config-message').textContent='读取运行参数失败：'+error.message;
+  }
 }
 async function refresh() {
   try {
@@ -133,7 +260,7 @@ async function refresh() {
     $('global-error').textContent=`状态刷新失败：${error.message}。请检查 SSH 隧道；当前页面保留上次数据。`;$('global-error').classList.remove('hidden');
   }
 }
-async function openJob(kind,id) { state.detail={kind,id};$('job-title').textContent=id;$('job-log').textContent='正在读取日志…';$('job-dialog').showModal();await loadDetail(); }
+async function openJob(kind,id) { state.detail={kind,id};$('job-title').textContent=id;showTrainingLog('正在读取日志…');$('job-dialog').showModal();await loadDetail(); }
 async function loadDetail() {
   const selected=state.detail;
   try {
@@ -142,15 +269,15 @@ async function loadDetail() {
     if(selected.kind==='submissions'&&detail.status?.run_id) { state.detail={kind:'jobs',id:detail.status.run_id};$('job-title').textContent=detail.status.run_id;return loadDetail(); }
     $('job-status').innerHTML=badge(detail.status?.state);
     $('job-result').textContent=stringify(detail.status?.result||{exit_code:detail.status?.exit_code,message:detail.status?.error||detail.status?.result_warning||''});
-    $('job-log').textContent=detail.log||detail.status?.error||'任务已提交，等待执行日志…';
-    $('job-config').textContent=stringify(detail.config);
+    showTrainingLog(detail.log||detail.status?.error||'任务已提交，等待执行日志…');
+    $('job-config').textContent=stringify({config:detail.config,resolved_runtime:detail.resolved_runtime,docker_command:detail.docker_command});
   } catch(error) { $('job-log').textContent=error.message; }
 }
 async function validate(show=true) {
   const config={module:state.module,parameters:currentConfig()};
   if(!moduleInfo(state.module)||moduleInfo(state.module).error)throw new Error('请选择有效模块');
   const result=await api('/api/validate',{config});
-  state.validated={request:clone(config),resolved:result.config};
+  state.validated={request:clone(config),resolved:{parameters:result.config,resolved_runtime:result.resolved_runtime,docker_argv:result.docker_argv,preview_note:'PREVIEW_RUN_ID 将在执行时替换为实际任务 ID'}};
   $('validation').className='validation valid';$('validation').textContent='✓ 服务端校验通过，配置可以提交';
   if(show) notify('配置校验通过');
   return state.validated;
@@ -170,8 +297,8 @@ $('confirm-launch').onclick=()=>guarded(async()=>{if(!state.validated)throw new 
 $('download').onclick=()=>{try{const blob=new Blob([stringify(currentConfig())],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`${state.module}.json`;link.click();URL.revokeObjectURL(url);}catch(e){showError(e);}};
 $('filter').onchange=renderJobs;$('refresh').onclick=init;
 async function init() {
-  try { const result=await api('/api/catalog');state.catalog=result.modules;for(const m of state.catalog)if(!m.error){m.schema=Object.keys(m.schema||{}).length?m.schema:inferSchema(m.config);state.drafts[m.id]=clone(m.config);}if(!moduleInfo(state.module))state.module=state.catalog[0]?.id;$('stat-modules').textContent=state.catalog.length;renderModules();renderForm();await refresh();if(!state.timer)state.timer=setInterval(refresh,5000); }
-  catch(error){$('global-error').textContent=`平台初始化失败：${error.message}。恢复连接后请刷新页面。`;$('global-error').classList.remove('hidden');$('launch').disabled=true;$('validate').disabled=true;$('connection').textContent='连接失败';}
+  try { await api('/api/runtime/schema');$('module-create').disabled=false;const result=await api('/api/catalog');state.catalog=result.modules;for(const m of state.catalog)if(!m.error){m.schema=Object.keys(m.schema||{}).length?m.schema:inferSchema(m.config);state.drafts[m.id]=clone(m.config);}if(!moduleInfo(state.module))state.module=state.catalog[0]?.id;$('stat-modules').textContent=state.catalog.length;renderModules();renderForm();await refreshRuntime();await refresh();if(!state.timer)state.timer=setInterval(refresh,5000); }
+  catch(error){$('global-error').textContent=`平台初始化失败：${error.message}。若刚更新代码，需要管理员重启 Web 服务以加载 Container Runtime 支持，再刷新页面。`;$('global-error').classList.remove('hidden');$('launch').disabled=true;$('validate').disabled=true;$('module-create').disabled=true;$('module-edit').disabled=true;$('connection').textContent='连接失败';}
 }
 init();
 
@@ -185,11 +312,17 @@ function inferSchema(value) {
 }
 async function editModule(existing) {
   state.editing=existing?.definition||null;
-  const d=state.editing||{};
-  for(const key of ['title','description','repository','entrypoint','config','schema','image','gpus','network','shm_size']) $('module-'+key).value=d[key]||({network:'bridge',shm_size:'1g'}[key]||'');
+  const original=state.editing||{};
+  const d={...original,...(original.runtime||{})};
+  const gpu=d.gpu||('gpus' in d?{mode:d.gpus==='all'?'all':d.gpus?'device':'none',devices:d.gpus.split(',')}:{});
+  $('module-gpu-mode').value=gpu.mode||'';
+  $('module-gpus').value=gpu.mode==='device'?(gpu.devices||[]).join(','):'';
+  for(const key of ['cpus','memory','workdir']) $('module-'+key).value=d[key]??'';
+  $('module-env').value=stringify(d.env||{});
+  for(const key of ['title','description','repository','entrypoint','config','schema','image','network','shm_size']) $('module-'+key).value=d[key]||'';
   $('module-editor-error').textContent='';
   $('module-remove').hidden=!existing;
-  $('module-mounts').value=stringify(d.mounts||[]);
+  $('module-mounts').value=d.mounts===undefined?'':stringify(d.mounts);
   $('module-editor').showModal();
   await refreshRuntime(d.image,d.network);
 }
@@ -209,8 +342,16 @@ $('module-save').onclick=async()=>{
   const button=$('module-save');button.disabled=true;
   try {
     const module={id:state.editing?.id||crypto.randomUUID()};
-    for(const key of ['title','description','repository','entrypoint','config','schema','image','gpus','network','shm_size'])module[key]=$('module-'+key).value;
-    module.mounts=JSON.parse($('module-mounts').value);
+    for(const key of ['title','description','repository','entrypoint','config','schema'])module[key]=$('module-'+key).value;
+    module.runtime={};
+    for(const key of ['image','network','shm_size','workdir','memory'])if($('module-'+key).value) module.runtime[key]=$('module-'+key).value;
+    if($('module-cpus').value) module.runtime.cpus=Number($('module-cpus').value);
+    if($('module-gpu-mode').value) {
+      module.runtime.gpu={mode:$('module-gpu-mode').value};
+      if(module.runtime.gpu.mode==='device')module.runtime.gpu.devices=$('module-gpus').value.split(',').map(v=>v.trim());
+    }
+    if($('module-mounts').value.trim())module.runtime.mounts=JSON.parse($('module-mounts').value);
+    module.runtime.env=JSON.parse($('module-env').value);
     await api('/api/modules',{module,expected:state.editing});
     state.module=module.id;$('module-editor').close();await init();notify('模块已保存');
   }catch(error){$('module-editor-error').textContent=error.message;}finally{button.disabled=false;}
@@ -225,12 +366,12 @@ async function refreshRuntime(selectedImage,selectedNetwork) {
   try {
     const runtime=await api('/api/runtime');
     const oldImage=selectedImage||$('module-image').value;
-    const oldNetwork=selectedNetwork||$('module-network').value||'bridge';
+    const oldNetwork=selectedNetwork??$('module-network').value;
     $('module-image').replaceChildren(new Option('请选择服务器已加载的镜像',''),...runtime.images.map(x=>new Option(x.reference+' · '+x.size,x.reference)));
     if(oldImage&&!runtime.images.some(x=>x.reference===oldImage)) $('module-image').add(new Option(oldImage+'（当前不可用）',oldImage));
     $('module-image').value=oldImage||'';
-    $('module-network').replaceChildren(...runtime.networks.map(x=>new Option(x,x)));
-    $('module-network').value=runtime.networks.includes(oldNetwork)?oldNetwork:'bridge';
+    $('module-network').replaceChildren(new Option('沿用平台默认',''),...runtime.networks.map(x=>new Option(x,x)));
+    $('module-network').value=runtime.networks.includes(oldNetwork)?oldNetwork:'';
     $('image-library').textContent='镜像归档库：'+runtime.library+' · '+runtime.archives.length+' 个归档。加载镜像后点击刷新。';
   } catch(error){$('module-editor-error').textContent=error.message;}
 }

@@ -116,7 +116,16 @@ class GenericTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):api('/api/modules',{'module':self.definition},'http://evil.invalid')
             api('/api/modules',{'module':self.definition})
             self.assertEqual(len(api('/api/catalog')['modules']),1)
-            body={'request_id':'sample','config':{'module':'custom','parameters':{'message':'HTTP hello'}}}
+            metadata=api('/api/runtime/schema')
+            self.assertFalse(metadata['schema']['additionalProperties'])
+            body={'request_id':'sample','config':{'module':'custom','parameters':{'message':'HTTP hello'},
+                  'runtime':{'gpu':{'mode':'none'},'cpus':1,'memory':'256m','network':'none','workdir':'/tmp','env':{'HTTP_TEST':'yes'}}}}
+            preview=api('/api/validate',{'config':body['config']})
+            self.assertEqual(preview['resolved_runtime']['cpus'],1)
+            self.assertEqual(preview['resolved_runtime']['workdir'],'/tmp')
+            self.assertIn('--cpus',preview['docker_argv'])
+            with self.assertRaises(urllib.error.HTTPError):
+                api('/api/validate',{'config':{**body['config'],'runtime':{'privileged':True}}})
             api('/api/jobs',body);api('/api/jobs',body)
             for _ in range(100):
                 state=api('/api/submissions/sample')['status']
@@ -127,6 +136,8 @@ class GenericTests(unittest.TestCase):
             detail=api('/api/jobs/'+jobs[0]['run_id'])
             self.assertIn('HTTP hello',detail['log'])
             self.assertEqual(detail['status']['result']['accuracy'],.75)
+            self.assertEqual(detail['resolved_runtime'],preview['resolved_runtime'])
+            self.assertEqual(detail['docker_command']['argv'],[x.replace('PREVIEW_RUN_ID',jobs[0]['run_id']) for x in preview['docker_argv']])
         finally:proc.terminate();proc.wait(timeout=5)
 
 if __name__=='__main__':unittest.main(verbosity=2)

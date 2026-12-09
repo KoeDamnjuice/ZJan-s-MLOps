@@ -51,16 +51,18 @@ def main():
     parser.add_argument('module', nargs='?')
     parser.add_argument('config', nargs='?')
     parser.add_argument('--snapshot')
+    parser.add_argument('--runtime', help='Container Runtime 覆盖 JSON 文件（独立于项目参数）')
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--validate', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
     args = parser.parse_args()
     if args.list:
         print(__import__('json').dumps(registry(), ensure_ascii=False, indent=2)); return 0
+    if args.snapshot and args.runtime: parser.error('--snapshot 不能与 --runtime 混用')
     if args.snapshot: snapshot = read(Path(args.snapshot))
     else:
         if not args.module or not args.config: parser.error('module and config are required')
-        snapshot = prepare(args.module, read(Path(args.config)))
+        snapshot = prepare(args.module, read(Path(args.config)), read(Path(args.runtime)) if args.runtime else None)
     if args.validate or args.dry_run:
         print(__import__('json').dumps(snapshot, ensure_ascii=False, indent=2)); return 0
     return run(snapshot)

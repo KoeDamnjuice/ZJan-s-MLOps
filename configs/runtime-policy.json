@@ -1,0 +1,18 @@
+{
+  "defaults": {
+    "gpu": {
+      "mode": "none"
+    },
+    "cpus": null,
+    "memory": null,
+    "shm_size": "1g",
+    "network": "bridge",
+    "workdir": "/workspace",
+    "mounts": [],
+    "env": {}
+  },
+  "mount_allowlist": [
+    "/data/ardic/storage",
+    "/data/zjan/download"
+  ]
+}

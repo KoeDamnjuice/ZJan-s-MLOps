@@ -98,12 +98,17 @@ def discover(value):
     return {'repository': str(root), 'selected': selected, 'configs': configs, 'scripts': scripts,
             'truncated': count > 5000, 'declared': bool(declared)}
 
-def validate_definition(value):
+def validate_definition(value, runtime_override=None):
+    if not isinstance(value, dict): raise ValueError('模块必须为对象')
+    if set(value) & {'privileged', 'devices', 'cap_add', 'pid', 'ipc', 'security_opt', 'docker_args', 'args', 'volumes'}:
+        raise ValueError('禁止任意 Docker 权限或参数，请使用 Container Runtime 配置')
     result = {k: value.get(k, '') for k in ('id', 'title', 'description', 'repository', 'entrypoint', 'config', 'schema')}
     if not all(isinstance(v, str) for v in result.values()): raise ValueError('模块字段必须为文本')
     if not ID.fullmatch(result['id']): raise ValueError('无效模块 ID')
     if not result['title'].strip() or len(result['title']) > 120: raise ValueError('请填写模块名称（最多 120 字）')
     root = repository(result['repository'])
+    from runtime import validate_code_mount
+    validate_code_mount(root)
     result['repository'] = str(root)
     entry = inside(root, result['entrypoint'])
     if entry.suffix not in ('.sh', '.py') and not os.access(entry, os.X_OK):
@@ -122,8 +127,11 @@ def validate_definition(value):
         references(definition)
         Draft202012Validator.check_schema(definition)
     from containers import settings
-    runtime, _ = settings(value)
-    result.update(runtime)
+    settings(value, runtime_override)
+    # Preserve sparse defaults and legacy definitions; never freeze platform defaults on save.
+    from runtime import LEGACY, partial
+    result.update({k:value[k] for k in LEGACY if k in value})
+    if 'runtime' in value: result['runtime'] = partial(value['runtime'])
     if ',' in str(root) or '\n' in str(root): raise ValueError('仓库路径不能含逗号或换行')
     return result
 
@@ -149,17 +157,25 @@ def schema(desc):
 
 def catalog_item(desc):
     checked = validate_definition(desc)
-    return dict(checked, definition=desc, schema=schema(checked),
+    from containers import settings
+    resolved, _ = settings(checked)
+    return dict(checked, resolved_runtime={k:v for k,v in resolved.items() if k != 'gpus'}, definition=desc, schema=schema(checked),
                 config=read(inside(repository(checked['repository']), checked['config'])))
 
-def prepare(module, config):
-    desc = validate_definition(registry()[module])
+def prepare(module, config, runtime=None):
+    desc = validate_definition(registry()[module], runtime)
     if not isinstance(config, dict): raise ValueError('配置必须为 JSON 对象')
     json.dumps(config, allow_nan=False)
     errors = list(Draft202012Validator(schema(desc)).iter_errors(config))
     if errors: raise ValueError('\n'.join(f'{list(e.path)}: {e.message}' for e in errors[:10]))
     entry = inside(repository(desc['repository']), desc['entrypoint'])
     from containers import settings
-    _, image_id = settings(desc)
+    resolved, image_id = settings(desc, runtime)
+    resolved_runtime = {k:v for k,v in resolved.items() if k != 'gpus'}
+    desc.update(resolved)
+    desc['runtime'] = resolved_runtime
+    from containers import create_command
+    preview = create_command(desc, image_id, JOBS/'PREVIEW_RUN_ID', 'PREVIEW_RUN_ID')
     return {'definition': desc, 'config': config, 'image_id': image_id,
+            'resolved_runtime': resolved_runtime, 'docker_argv': preview,
             'entry_sha256': hashlib.sha256(entry.read_bytes()).hexdigest()}

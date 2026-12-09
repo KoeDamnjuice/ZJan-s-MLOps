@@ -2,8 +2,7 @@
 import json
 import hashlib
 import os
-from pathlib import Path, PurePosixPath
-import re
+from pathlib import Path
 import subprocess
 
 LIBRARY = Path(os.environ.get('MLOPS_IMAGE_LIBRARY', '/data/ardic/storage/images'))
@@ -28,40 +27,15 @@ def inventory():
         archives=[p.name for p in sorted(LIBRARY.iterdir()) if p.is_file() and p.name.endswith(('.tar','.tar.gz','.tgz'))]
     return {'images':images,'networks':networks,'library':str(LIBRARY),'archives':archives}
 
-def settings(value):
-    result={k:value.get(k,default) for k,default in [('image',''),('gpus',''),('network','bridge'),('shm_size','1g'),('mounts',[])]}
-    for key in ('image','gpus','network','shm_size'):
-        if not isinstance(result[key],str): raise ValueError(key+' 必须为文本')
-    if not result['image'] or result['image'].startswith('-'): raise ValueError('请选择已加载的 Docker 镜像')
-    info=json.loads(docker('image','inspect',result['image']))[0]
-    if result['gpus'] and not re.fullmatch(r'all|\d+(,\d+)*',result['gpus']): raise ValueError('GPU 填编号如 0 或 0,1；留空表示 CPU')
-    if result['gpus'] not in ('','all') and len(set(result['gpus'].split(',')))!=len(result['gpus'].split(',')):
-        raise ValueError('GPU 编号不能重复')
-    if not re.fullmatch(r'[1-9]\d*[kKmMgG]',result['shm_size']): raise ValueError('共享内存示例：1g、4g、16g')
-    network=json.loads(docker('network','inspect',result['network']))[0]
-    if network['Driver'] not in ('bridge','null'): raise ValueError('请选择 bridge 网络或 none')
-    if not isinstance(result['mounts'],list) or len(result['mounts'])>20: raise ValueError('挂载须为数组，最多 20 项')
-    mounts=[]
-    for item in result['mounts']:
-        if not isinstance(item,dict) or set(item)-{'source','target','read_only'}: raise ValueError('无效挂载定义')
-        source=item.get('source','');target=item.get('target','');readonly=item.get('read_only',False)
-        if not isinstance(source,str) or not isinstance(target,str) or not isinstance(readonly,bool): raise ValueError('无效挂载字段')
-        if not Path(source).is_absolute(): raise ValueError('挂载源须为服务器绝对路径')
-        source=str(Path(source).resolve(strict=True))
-        if not Path(source).is_dir(): raise ValueError('仅允许目录挂载')
-        if ',' in source+target or '\n' in source+target: raise ValueError('挂载路径不能含逗号或换行')
-        normalized=PurePosixPath(target)
-        if not normalized.is_absolute() or '..' in normalized.parts: raise ValueError('容器挂载路径须为绝对路径')
-        target=str(normalized)
-        if target=='/' or any(target==p or target.startswith(p+'/') for p in ['/workspace','/mlops-run','/proc','/sys','/dev']):
-            raise ValueError('不能覆盖平台工作目录或容器系统目录')
-        if source=='/' or source.startswith(('/proc','/sys','/dev','/var/run','/run')):
-            raise ValueError('不能挂载宿主机系统目录')
-        if any(target==m['target'] or target.startswith(m['target']+'/') or m['target'].startswith(target+'/') for m in mounts):
-            raise ValueError('挂载目标不能重复或相互嵌套')
-        mounts.append({'source':source,'target':target,'read_only':readonly})
-    result['mounts']=mounts
-    return result,info['Id']
+def settings(value, override=None):
+    from runtime import resolve, legacy_view
+    result = legacy_view(resolve(value, override))
+    info = json.loads(docker('image', 'inspect', result['image']))[0]
+    network = json.loads(docker('network', 'inspect', result['network']))[0]
+    if network['Driver'] not in ('bridge', 'null'):
+        raise ValueError('请选择 bridge 网络或 none')
+    return result, info['Id']
+
 
 def create_command(desc, image_id, job, run_id):
     repo=Path(desc['repository']).resolve()
@@ -70,7 +44,7 @@ def create_command(desc, image_id, job, run_id):
     command=['docker','create','--name','mlops-job-'+run_id,'--label','mlops.owner=task-runner',
              '--label','mlops.repository='+hashlib.sha256(str(repo).encode()).hexdigest(),
              '--label','mlops.run_id='+run_id,'--init','--user',f'{os.getuid()}:{os.getgid()}',
-             '--workdir','/workspace','--network',desc['network'],'--shm-size',desc['shm_size'],
+             '--workdir',desc.get('workdir','/workspace'),'--network',desc['network'],'--shm-size',desc['shm_size'],
              '--env','HOME=/tmp','--env','PYTHONUNBUFFERED=1',
              '--env','MLOPS_RUN_ID='+run_id,'--env','MLOPS_CONFIG_FILE=/mlops-run/config.json',
              '--env','MLOPS_RESULT_FILE=/mlops-run/result.json',
@@ -79,6 +53,10 @@ def create_command(desc, image_id, job, run_id):
              '--entrypoint',executable]
     if desc['gpus']:
         command+=['--gpus','all' if desc['gpus']=='all' else '"device='+desc['gpus']+'"']
+    for key, flag in [('cpus','--cpus'), ('memory','--memory')]:
+        if desc.get(key) is not None: command += [flag, str(desc[key])]
+    for key, value in sorted(desc.get('env', {}).items()):
+        command += ['--env', key+'='+value]
     for mount in desc['mounts']:
         command+=['--mount',f'type=bind,src={mount["source"]},dst={mount["target"]}'+(',readonly' if mount['read_only'] else '')]
     command.append(image_id)
@@ -88,12 +66,23 @@ def create_command(desc, image_id, job, run_id):
 
 def execute(desc, image_id, job, run_id, status, persist):
     # Never pull implicitly, and never resolve a mutable tag after submission.
+    from runtime import validate, policy, legacy_view, resolve, validate_code_mount
+    validate_code_mount(Path(desc['repository']).resolve(strict=True))
+    # Recheck mount realpaths/policy immediately before Docker creation.
+    resolved = validate(desc['runtime'], policy()['mount_allowlist']) if 'runtime' in desc else resolve(desc)
+    if 'runtime' in desc and resolved != desc['runtime']:
+        raise ValueError('挂载源发生改变，请重新提交任务')
+    desc = dict(desc, **legacy_view({k:v for k,v in resolved.items() if k != 'gpus'}))
     docker('image','inspect',image_id)
+    network = json.loads(docker('network','inspect',desc['network']))[0]
+    if network['Driver'] not in ('bridge', 'null'):
+        raise ValueError('请选择 bridge 网络或 none')
     repo_key=hashlib.sha256(str(Path(desc['repository']).resolve()).encode()).hexdigest()
     if docker('ps','--quiet','--filter','label=mlops.repository='+repo_key):
         raise ValueError('该仓库仍有运行中的任务容器，请先核验现有任务')
     command=create_command(desc,image_id,job,run_id)
     from generic import save
+    save(job/'resolved-runtime.json', {k:v for k,v in resolved.items() if k != 'gpus'})
     save(job/'container-command.json',{'argv':command,'image_id':image_id})
     container=None
     try:

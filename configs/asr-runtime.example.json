@@ -1,0 +1,19 @@
+{
+  "image": "python:3.12-slim",
+  "gpu": {
+    "mode": "none"
+  },
+  "cpus": 4,
+  "memory": "8g",
+  "shm_size": "1g",
+  "network": "none",
+  "workdir": "/workspace",
+  "mounts": [
+    {
+      "source": "/data/ardic/storage/datasets",
+      "target": "/data/ardic/storage/datasets",
+      "read_only": false
+    }
+  ],
+  "env": {}
+}

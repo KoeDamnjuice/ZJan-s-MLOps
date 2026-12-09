@@ -52,6 +52,8 @@ def job_state(state):
         try: os.kill(state['pid'], 0)
         except ProcessLookupError:
             state = dict(state, state='interrupted', error='执行器已退出；请核验项目进程后再运行')
+    if state and state.get('state') not in ('starting', 'running') and ID.fullmatch(state.get('run_id', '')) and (JOBS/state['run_id']/'stop-requested.json').exists():
+        state = dict(state, state='stopped')
     return state
 
 
@@ -96,7 +98,7 @@ def submit(body):
     if not isinstance(key, str) or not ID.fullmatch(key):
         raise ValueError('无效的提交标识')
     request = body['config']
-    snapshot = prepare(request['module'], request['parameters'])
+    snapshot = prepare(request['module'], request['parameters'], request.get('runtime'))
     SUBMISSIONS.mkdir(parents=True, exist_ok=True)
     with (SUBMISSIONS/'.submit.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -153,24 +155,29 @@ class Handler(BaseHTTPRequestHandler):
                     except (OSError, ValueError) as error:
                         result.append(dict(desc, definition=desc, error=str(error)))
                 return self.reply(200, {'modules': result})
+            if path == '/api/runtime/schema':
+                from runtime import policy
+                return self.reply(200, {'schema': read(ROOT/'configs/container-runtime.schema.json'), 'policy': policy()})
             if path == '/api/runtime':
                 from containers import inventory
                 return self.reply(200, inventory())
             if path == '/api/jobs':
-                rows = [read(p) for p in JOBS.glob('*/status.json')]
+                rows = [read(p) for p in JOBS.glob('*/status.json') if not (p.parent/'deleted.json').exists()]
                 rows = [job_state(v) for v in rows if v]
                 rows = sorted([v for v in rows if v], key=lambda v: v.get('started_at', ''), reverse=True)[:100]
-                pending = [submission_state(p.parent) for p in SUBMISSIONS.glob('*/status.json')]
+                pending = [submission_state(p.parent) for p in SUBMISSIONS.glob('*/status.json') if not (p.parent/'deleted.json').exists()]
                 pending = sorted(pending, key=lambda v: v.get('created_at', 0), reverse=True)[:100]
                 return self.reply(200, {'jobs': rows, 'submissions': pending})
             match = re.fullmatch(r'/api/(jobs|submissions)/([A-Za-z0-9_-]{1,100})', path)
             if match:
                 kind, key = match.groups()
                 folder = (JOBS if kind == 'jobs' else SUBMISSIONS)/key
-                if not folder.is_dir():
+                if not folder.is_dir() or (folder/'deleted.json').exists():
                     return self.reply(404, {'error': '任务不存在'})
                 return self.reply(200, {'status': job_state(read(folder/'status.json')) if kind == 'jobs' else submission_state(folder),
                                        'config': read(folder/'config.json') or read(folder/'request.json'),
+                                       'resolved_runtime': read(folder/'resolved-runtime.json') or (read(folder/'snapshot.json', {}) or read(folder/'request.json', {})).get('resolved_runtime'),
+                                       'docker_command': read(folder/'container-command.json'),
                                        'log': tail(folder/('output.log' if kind == 'jobs' else 'launcher.log'))})
             files = {'/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/themes.css': ('themes.css', 'text/css; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
             if path in files:
@@ -188,9 +195,13 @@ class Handler(BaseHTTPRequestHandler):
             if size < 1 or size > 262144:
                 return self.reply(413, {'error': '配置大小超出限制'})
             body = read_json(self.rfile.read(size).decode())
+            match = re.fullmatch(r'/api/(jobs|submissions)/([A-Za-z0-9_-]{1,100})/(restart|stop|delete)', self.path)
+            if match:
+                from run_controls import control
+                return self.reply(200, control(*match.groups(), body, JOBS, SUBMISSIONS, submit))
             if self.path == '/api/validate':
                 config = body['config']
-                return self.reply(200, {'config': prepare(config['module'], config['parameters'])['config']})
+                return self.reply(200, prepare(config['module'], config['parameters'], config.get('runtime')))
             if self.path == '/api/discover':
                 return self.reply(200, discover(body['repository']))
             if self.path == '/api/modules':
