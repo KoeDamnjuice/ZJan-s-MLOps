@@ -376,3 +376,116 @@ async function refreshRuntime(selectedImage,selectedNetwork) {
   } catch(error){$('module-editor-error').textContent=error.message;}
 }
 $('images-refresh').onclick=()=>refreshRuntime();
+
+// Serene Japanese snowfall layer (雪景色): subtle, low-CPU, toggleable.
+(() => {
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const key = 'zjan.mlops.snow';
+  let enabled = !reduced;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === 'off') enabled = false;
+    else if (saved === 'on') enabled = true;
+  } catch {}
+
+  const canvas = document.createElement('canvas');
+  canvas.id = 'snow-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+
+  const prefs = document.querySelector('.preferences');
+  let toggleBtn = null;
+  if (prefs) {
+    toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'snow-toggle';
+    toggleBtn.setAttribute('aria-label', '雪景开关');
+    toggleBtn.title = '雪景开关';
+    toggleBtn.textContent = '❄';
+    prefs.prepend(toggleBtn);
+  }
+
+  let w = 0, h = 0, raf = 0, flakes = [];
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function makeFlake(randomY) {
+    const depth = Math.random();
+    return {
+      x: Math.random() * w,
+      y: randomY ? Math.random() * h : -8 - Math.random() * 24,
+      r: 0.9 + depth * 2.1,
+      vy: 0.28 + depth * 0.65,
+      vx: -0.18 + Math.random() * 0.25,
+      phase: Math.random() * Math.PI * 2,
+      sway: 0.25 + depth * 0.45,
+      alpha: 0.32 + depth * 0.52,
+    };
+  }
+
+  function seed() {
+    const count = Math.max(28, Math.min(58, Math.floor((w * h) / 28000)));
+    flakes = Array.from({ length: count }, () => makeFlake(true));
+  }
+
+  function draw(ts) {
+    if (!enabled || document.hidden) { raf = 0; return; }
+    const dark = document.documentElement.dataset.theme === 'dark';
+    ctx.clearRect(0, 0, w, h);
+    const t = ts * 0.00055;
+    for (const f of flakes) {
+      f.y += f.vy;
+      f.x += f.vx + Math.sin(t + f.phase) * f.sway * 0.35;
+      if (f.y > h + 10) { Object.assign(f, makeFlake(false)); continue; }
+      if (f.x < -10) f.x = w + 8;
+      else if (f.x > w + 10) f.x = -8;
+
+      const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.2);
+      if (dark) {
+        grad.addColorStop(0, `rgba(240, 247, 255, ${f.alpha})`);
+        grad.addColorStop(0.55, `rgba(205, 224, 245, ${f.alpha * 0.42})`);
+        grad.addColorStop(1, 'rgba(205, 224, 245, 0)');
+      } else {
+        grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.18)})`);
+        grad.addColorStop(0.55, `rgba(176, 198, 222, ${f.alpha * 0.34})`);
+        grad.addColorStop(1, 'rgba(176, 198, 222, 0)');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    raf = requestAnimationFrame(draw);
+  }
+
+  function sync() {
+    canvas.style.display = enabled ? '' : 'none';
+    if (toggleBtn) toggleBtn.classList.toggle('off', !enabled);
+    if (enabled && !document.hidden) {
+      if (!flakes.length) seed();
+      if (!raf) raf = requestAnimationFrame(draw);
+    } else if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      enabled = !enabled;
+      try { localStorage.setItem(key, enabled ? 'on' : 'off'); } catch {}
+      sync();
+    });
+  }
+  window.addEventListener('resize', () => { resize(); seed(); });
+  document.addEventListener('visibilitychange', sync);
+  resize();
+  sync();
+})();
