@@ -6,7 +6,7 @@
 
 ---
 
-## ✨ 项目简介
+## 项目简介
 
 ZJan MLOps 采用 **按任务创建容器（Container per Job）** 的运行模式。
 
@@ -18,14 +18,14 @@ ZJan MLOps 采用 **按任务创建容器（Container per Job）** 的运行模�
 
 | 功能 | 说明 |
 |---|---|
-| ������ 容器隔离 | 每次任务创建独立 Docker 容器 |
-| ������ 模块化管理 | 不同项目可以注册为独立模块 |
-| ⚙️ 参数管理 | JSON 配置、Schema 校验及参数快照 |
-| ������ GPU 支持 | 支持指定 GPU 设备及共享内存 |
-| ������ 实验追踪 | 支持项目自主接入 MLflow |
-| ������ 运行记录 | 自动保存任务状态、日志及结果 |
-| ������ Web UI | 浏览器管理模块、配置及运行历史 |
-| ������ 自动清理 | 任务结束后清理容器，保留持久化数据 |
+| 容器隔离 | 每次任务创建独立 Docker 容器 |
+| 模块化管理 | 不同项目可以注册为独立模块 |
+| 参数管理 | JSON 配置、Schema 校验及参数快照 |
+| GPU 与资源控制 | 支持指定 GPU、CPU、内存及共享内存 |
+| 实验追踪 | 支持项目自主接入 MLflow |
+| 运行记录与控制 | 自动保存任务状态、日志与结果，支持停止、按快照重启及删除记录 |
+| Web UI | 浏览器管理模块、配置及运行历史 |
+| 自动清理 | 任务结束后清理容器，保留持久化数据 |
 
 ### 运行流程
 
@@ -66,7 +66,7 @@ ZJan MLOps 采用 **按任务创建容器（Container per Job）** 的运行模�
 
 ---
 
-## ������ 目录与环境
+## 目录与环境
 
 以下操作均在服务器上执行：
 
@@ -92,7 +92,7 @@ ssh zjan@10.199.226.22
 
 ---
 
-## ������ 快速开始
+## 快速开始
 
 完成以下五个步骤，即可将现有代码仓接入平台。
 
@@ -222,7 +222,7 @@ bash run.sh my-training \
 
 ---
 
-## ������ Docker 镜像管理
+## Docker 镜像管理
 
 ### 镜像存储机制
 
@@ -278,7 +278,7 @@ docker pull <image-name>
 
 ---
 
-## ������ 模块管理
+## 模块管理
 
 模块用于描述一个可执行的项目，包括代码仓库、启动入口、参数配置和容器运行环境。
 
@@ -293,11 +293,7 @@ docker pull <image-name>
 | `entrypoint` | 仓库相对启动脚本路径 | `scripts/run.sh` |
 | `config` | 仓库相对 JSON 配置路径 | `configs/job.json` |
 | `schema` | 可选 JSON Schema 路径 | `""` |
-| `image` | 已安装的 Docker 镜像 | `my-training:latest` |
-| `gpus` | GPU 设备 | `0` |
-| `shm_size` | 共享内存大小 | `4g` |
-| `network` | Docker 网络 | `mlops-tracking` |
-| `mounts` | 额外数据挂载 | 挂载配置数组 |
+| `runtime` | 结构化容器运行配置（镜像、GPU、CPU、内存、网络、挂载、环境变量；历史平铺字段 `image/gpus/shm_size/network/mounts` 仍兼容） | 见下方 `Container Runtime 配置` |
 
 ### GPU 与网络
 
@@ -391,7 +387,7 @@ bash run.sh --list
 
 ---
 
-## ▶️ 任务运行
+## 任务运行
 
 平台支持前台运行、后台运行，以及脱离平台的独立 Docker 运行。
 
@@ -455,7 +451,7 @@ docker run --rm \
 
 ---
 
-## ������ 日志与结果管理
+## 日志与结果管理
 
 每次平台任务会生成独立的运行 ID：
 
@@ -524,7 +520,7 @@ MLOps 不要求项目导入任何平台 Python 模块。
 
 ---
 
-## ������ Web UI 使用指南
+## Web UI 使用指南
 
 ### SSH 隧道访问
 
@@ -580,7 +576,7 @@ ssh -N -L 18780:127.0.0.1:18780 zjan@10.199.226.22
 
 ---
 
-## ⚠️ 运行约束与注意事项
+## 运行约束与注意事项
 
 ### 当前能力边界
 
@@ -589,7 +585,7 @@ ssh -N -L 18780:127.0.0.1:18780 zjan@10.199.226.22
 | Git 仓库 | 需要提前克隆到服务器 |
 | 镜像拉取 | 运行时不会自动拉取 |
 | 任务排队 | 暂不支持 |
-| 任务停止按钮 | 暂不支持 |
+| 任务控制 | Web 运行记录支持停止运行中任务、按原参数快照重启、删除记录（保留日志与训练产物） |
 | GPU 调度 | 用户自行选择并协调 |
 | 同仓库并发 | 同时只允许一个平台任务 |
 | 参数修改 | 不覆盖原始仓库文件 |
@@ -620,7 +616,7 @@ ssh -N -L 18780:127.0.0.1:18780 zjan@10.199.226.22
 
 ---
 
-## ������ 常用命令速查
+## 常用命令速查
 
 以下命令均在平台目录中运行，除非另有说明。
 
@@ -652,10 +648,6 @@ ssh -N -L 18780:127.0.0.1:18780 zjan@10.199.226.22
 ```
 
 ---
-
-**ZJan MLOps Platform**
-
-*One Job. One Container. Reproducible Experiments.*
 
 ## Container Runtime 配置
 
@@ -736,4 +728,10 @@ python3 -m unittest discover -s tests -v
 node --check web/static/app.js
 ```
 
-测试使用独立临时状态和短时容器，Web 测试使用本机 18781 端口。`tests/check_server_compatibility.py` 额外检查本服务器 SWIFT/ASR/YOLO 配置，并在测试容器内访问公共 MLflow `/health`，不启动训练或写入实验。
+测试使用独立临时状态和短时容器，Web 测试使用本机 18781 / 18784 端口。`tests/check_server_compatibility.py` 额外检查本服务器 SWIFT/ASR/YOLO 配置，并在测试容器内访问公共 MLflow `/health`，不启动训练或写入实验。
+
+---
+
+**ZJan MLOps Platform**
+
+*One Job. One Container. Reproducible Experiments.*
