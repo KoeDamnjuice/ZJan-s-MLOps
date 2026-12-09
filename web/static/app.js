@@ -106,10 +106,9 @@ function defaultValues(value, definition) {
 }
 function getPath(obj,path) { return path.reduce((value,key)=>value?.[key],obj); }
 function setPath(obj,path,value) { let target=obj; for(const key of path.slice(0,-1)) target=target[key]??={}; if(value===undefined) delete target[path.at(-1)]; else target[path.at(-1)]=value; }
-function currentConfig() {
-  if(state.json) return JSON.parse($('json-input').value);
-  const config = clone(state.drafts[state.module]);
-  for(const field of state.fields) {
+function readFields(baseConfig, fields) {
+  const config = clone(baseConfig);
+  for(const field of fields) {
     const raw=$(field.id).value;
     let value;
     if(raw !== '' || (field.type==='string' && !field.omitEmpty)) {
@@ -122,23 +121,27 @@ function currentConfig() {
   }
   return config;
 }
-function renderFields(config, definition, path=[]) {
+function currentConfig() {
+  if(state.json) return JSON.parse($('json-input').value);
+  return readFields(state.drafts[state.module], state.fields);
+}
+function renderFields(config, definition, path=[], fields=state.fields, prefix='field') {
   let html='';
   for(const [key,prop] of Object.entries(definition.properties || {})) {
 
     const keys=[...path,key], value=getPath(config,keys);
     if(prop.type==='object' && prop.properties) {
       const name={parameters:'任务参数',runtime:'运行设置',overrides:'模板参数覆盖 · 留空沿用模板'}[key] || prop.title || key;
-      html+=`<fieldset class="field-group"><legend>${escape(name)}</legend>${renderFields(config,prop,keys)}</fieldset>`;
+      html+=`<fieldset class="field-group"><legend>${escape(name)}</legend>${renderFields(config,prop,keys,fields,prefix)}</fieldset>`;
       continue;
     }
-    const id=`field-${state.fields.length}`, type=prop.type;
+    const id=`${prefix}-${fields.length}`, type=prop.type;
     const asJson=Array.isArray(type)||['array','object'].includes(type);
     // Optional strings that reject empty values must be absent when left blank.
     // Keep required fields and valid empty strings for normal schema validation.
     const omitEmpty=!definition.required?.includes(key) && prop.const===undefined &&
       (prop.minLength>0 || (prop.enum && !prop.enum.includes('')));
-    state.fields.push({id,path:keys,type,json:asJson,omitEmpty});
+    fields.push({id,path:keys,type,json:asJson,omitEmpty});
     let control;
     const choices=prop.enum;
     if(choices || type==='boolean') {
@@ -218,18 +221,106 @@ function renderJobs() {
   document.querySelectorAll('[data-run-action]').forEach(el=>el.onclick=()=>runAction(el.dataset.kind,el.dataset.id,el.dataset.runAction));
 }
 async function runAction(kind,id,action) {
+  if(action==='restart') return openRestart(kind,id);
   const key=kind+'/'+id;
   if(pendingRunActions.has(key)) return;
-  const messages={restart:'按原参数新建一次运行？已有输出目录仍受项目保护，不会自动清空。',stop:'停止此任务？未保存的训练进度可能丢失。',delete:'删除此运行记录？日志和训练输出文件会保留。'};
+  const messages={stop:'停止此任务？未保存的训练进度可能丢失。',delete:'删除此运行记录？日志和训练输出文件会保留。'};
   if(!window.confirm((window.MLOpsI18n?.translate(messages[action])||messages[action])+'\n'+id)) return;
   pendingRunActions.add(key);renderJobs();
   try {
-    const body=action==='restart'?{request_id:crypto.randomUUID()}:{};
-    await api(`/api/${kind}/${encodeURIComponent(id)}/${action}`,body);
-    notify({restart:'已提交重启任务',stop:'任务已停止',delete:'运行记录已删除'}[action]);
+    await api(`/api/${kind}/${encodeURIComponent(id)}/${action}`,{});
+    notify({stop:'任务已停止',delete:'运行记录已删除'}[action]);
     if(action==='delete' && state.detail?.id===id) { $('job-dialog').close();state.detail=null; }
   } catch(error) { notify(error.message); }
   finally { pendingRunActions.delete(key);await refresh(); }
+}
+function parseRestartJson() {
+  let parsed;
+  try { parsed=JSON.parse($('restart-json-input').value); } catch { throw new Error('运行参数：请输入有效 JSON'); }
+  if(!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw new Error('运行参数必须是 JSON 对象');
+  return parsed;
+}
+function currentRestartParams() {
+  const r=state.restart;
+  if(!r) throw new Error('未选择重启记录');
+  if(r.tab==='form') return readFields(r.draftParams,r.fields);
+  if(r.tab==='json') return parseRestartJson();
+  return clone(r.draftParams);
+}
+function currentRestartRuntime() {
+  const raw=$('restart-runtime-input').value.trim();
+  if(!raw) return undefined;
+  let parsed;
+  try { parsed=JSON.parse(raw); } catch { throw new Error('容器运行设置：请输入有效 JSON'); }
+  if(!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw new Error('容器运行设置必须是 JSON 对象');
+  return parsed;
+}
+function renderRestartForm() {
+  const r=state.restart;
+  r.fields=[];
+  $('restart-form').innerHTML=renderFields(r.draftParams,r.schema,[],r.fields,'restart-field');
+  $('restart-json-input').value=stringify(r.draftParams);
+}
+function markRestartDirty() {
+  $('restart-validation').className='validation';
+  $('restart-validation').textContent='配置已修改，可直接提交或先校验配置';
+}
+function setRestartTab(nextTab, syncCurrent=true) {
+  const r=state.restart;
+  if(syncCurrent && r && r.draftParams) {
+    if(r.tab==='form') r.draftParams=readFields(r.draftParams,r.fields);
+    else if(r.tab==='json') r.draftParams=parseRestartJson();
+    if(nextTab==='form') renderRestartForm();
+    else if(nextTab==='json') $('restart-json-input').value=stringify(r.draftParams);
+  }
+  if(r) r.tab=nextTab;
+  $('restart-form').classList.toggle('hidden',nextTab!=='form');
+  $('restart-json-wrap').classList.toggle('hidden',nextTab!=='json');
+  $('restart-runtime-wrap').classList.toggle('hidden',nextTab!=='runtime');
+  $('restart-form-tab').classList.toggle('selected',nextTab==='form');
+  $('restart-json-tab').classList.toggle('selected',nextTab==='json');
+  $('restart-runtime-tab').classList.toggle('selected',nextTab==='runtime');
+}
+async function openRestart(kind,id) {
+  const token={kind,id};
+  state.restartToken=token;
+  state.restart=null;
+  $('restart-source-id').textContent=id;
+  $('restart-module-tag').textContent='…';
+  $('restart-form').innerHTML='';
+  $('restart-json-input').value='';
+  $('restart-runtime-input').value='';
+  $('restart-validation').className='validation';
+  $('restart-validation').textContent='正在读取运行参数…';
+  ['restart-submit','restart-validate','restart-reset','restart-to-studio'].forEach(k=>$(k).disabled=true);
+  setRestartTab('form',false);
+  $('restart-dialog').showModal();
+  try {
+    const detail=await api(`/api/${kind}/${encodeURIComponent(id)}`);
+    if(state.restartToken!==token || !$('restart-dialog').open) return;
+    const params=detail.parameters ?? (kind==='submissions'?detail.config?.parameters:detail.config);
+    const moduleId=detail.module || detail.status?.module || detail.config?.module;
+    const runtime=detail.resolved_runtime || (kind==='submissions'?detail.config?.runtime:null) || null;
+    if(!params || typeof params!=='object' || Array.isArray(params)) {
+      $('restart-validation').className='validation invalid';
+      $('restart-validation').textContent='该记录没有可用的参数快照，无法重启';
+      return;
+    }
+    const mod=moduleInfo(moduleId);
+    const schema=(mod && !mod.error && Object.keys(mod.schema||{}).length)?mod.schema:inferSchema(params);
+    state.restart={kind,id,moduleId,schema,fields:[],tab:'form',originalParams:clone(params),draftParams:clone(params),originalRuntime:clone(runtime)};
+    $('restart-module-tag').textContent=mod?.title || moduleId || '—';
+    renderRestartForm();
+    $('restart-runtime-input').value=runtime?stringify(runtime):'';
+    $('restart-validation').className='validation';
+    $('restart-validation').textContent='可直接提交，或修改参数后校验并重启';
+    ['restart-submit','restart-validate','restart-reset'].forEach(k=>$(k).disabled=false);
+    $('restart-to-studio').disabled=!(mod && !mod.error);
+  } catch(error) {
+    if(state.restartToken!==token || !$('restart-dialog').open) return;
+    $('restart-validation').className='validation invalid';
+    $('restart-validation').textContent='读取运行参数失败：'+error.message;
+  }
 }
 async function openRunConfig(kind,id) {
   const selected={kind,id};
@@ -296,6 +387,74 @@ $('launch').onclick=()=>guarded(async()=>{const v=await validate(false);state.re
 $('confirm-launch').onclick=()=>guarded(async()=>{if(!state.validated)throw new Error('配置已修改，请重新校验');const result=await api('/api/jobs',{request_id:state.requestId,config:state.validated.request});$('confirm-dialog').close();notify('任务已提交到服务器');await refresh();await openJob('submissions',result.submission_id);});
 $('download').onclick=()=>{try{const blob=new Blob([stringify(currentConfig())],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`${state.module}.json`;link.click();URL.revokeObjectURL(url);}catch(e){showError(e);}};
 $('filter').onchange=renderJobs;$('refresh').onclick=init;
+$('restart-form').addEventListener('submit',event=>event.preventDefault());
+$('restart-form').addEventListener('input',markRestartDirty);
+$('restart-json-input').addEventListener('input',markRestartDirty);
+$('restart-runtime-input').addEventListener('input',markRestartDirty);
+$('restart-form-tab').onclick=()=>{try{setRestartTab('form');}catch(e){$('restart-validation').className='validation invalid';$('restart-validation').textContent=e.message;}};
+$('restart-json-tab').onclick=()=>{try{setRestartTab('json');}catch(e){$('restart-validation').className='validation invalid';$('restart-validation').textContent=e.message;}};
+$('restart-runtime-tab').onclick=()=>{try{setRestartTab('runtime');}catch(e){$('restart-validation').className='validation invalid';$('restart-validation').textContent=e.message;}};
+$('restart-reset').onclick=()=>{
+  const r=state.restart;if(!r)return;
+  r.draftParams=clone(r.originalParams);
+  renderRestartForm();
+  $('restart-runtime-input').value=r.originalRuntime?stringify(r.originalRuntime):'';
+  setRestartTab('form',false);
+  $('restart-validation').className='validation';
+  $('restart-validation').textContent='已恢复该次运行原快照参数';
+};
+$('restart-to-studio').onclick=()=>{
+  const r=state.restart;if(!r)return;
+  try {
+    const params=currentRestartParams();
+    if(!moduleInfo(r.moduleId)||moduleInfo(r.moduleId).error) throw new Error('该模块当前不可在工作台编辑');
+    state.module=r.moduleId;
+    state.drafts[r.moduleId]=clone(params);
+    renderModules();renderForm();setView('studio');
+    $('restart-dialog').close();
+    notify('已载入历史参数到工作台');
+  } catch(e) {
+    $('restart-validation').className='validation invalid';
+    $('restart-validation').textContent=e.message;
+  }
+};
+$('restart-validate').onclick=async()=>{
+  const r=state.restart;if(!r||r.busy)return;
+  r.busy=true;$('restart-validate').disabled=true;$('restart-submit').disabled=true;
+  try {
+    const parameters=currentRestartParams(), runtime=currentRestartRuntime();
+    const config={module:r.moduleId,parameters,...(runtime!==undefined?{runtime}:{})};
+    await api('/api/validate',{config});
+    $('restart-validation').className='validation valid';
+    $('restart-validation').textContent='✓ 服务端校验通过，可以重启';
+  } catch(e) {
+    $('restart-validation').className='validation invalid';
+    $('restart-validation').textContent=e.message;
+  } finally {
+    r.busy=false;$('restart-validate').disabled=false;$('restart-submit').disabled=false;
+  }
+};
+$('restart-submit').onclick=async()=>{
+  const r=state.restart;if(!r||r.busy)return;
+  const key=r.kind+'/'+r.id;
+  if(pendingRunActions.has(key))return;
+  r.busy=true;pendingRunActions.add(key);
+  $('restart-validate').disabled=true;$('restart-submit').disabled=true;renderJobs();
+  try {
+    const parameters=currentRestartParams(), runtime=currentRestartRuntime();
+    const body={request_id:crypto.randomUUID(),parameters,...(runtime!==undefined?{runtime}:{})};
+    await api(`/api/${r.kind}/${encodeURIComponent(r.id)}/restart`,body);
+    $('restart-dialog').close();
+    notify('已提交重启任务');
+  } catch(e) {
+    $('restart-validation').className='validation invalid';
+    $('restart-validation').textContent=e.message;
+  } finally {
+    r.busy=false;pendingRunActions.delete(key);
+    $('restart-validate').disabled=false;$('restart-submit').disabled=false;
+    await refresh();
+  }
+};
 async function init() {
   try { await api('/api/runtime/schema');$('module-create').disabled=false;const result=await api('/api/catalog');state.catalog=result.modules;for(const m of state.catalog)if(!m.error){m.schema=Object.keys(m.schema||{}).length?m.schema:inferSchema(m.config);state.drafts[m.id]=clone(m.config);}if(!moduleInfo(state.module))state.module=state.catalog[0]?.id;$('stat-modules').textContent=state.catalog.length;renderModules();renderForm();await refreshRuntime();await refresh();if(!state.timer)state.timer=setInterval(refresh,5000); }
   catch(error){$('global-error').textContent=`平台初始化失败：${error.message}。若刚更新代码，需要管理员重启 Web 服务以加载 Container Runtime 支持，再刷新页面。`;$('global-error').classList.remove('hidden');$('launch').disabled=true;$('validate').disabled=true;$('module-create').disabled=true;$('module-edit').disabled=true;$('connection').textContent='连接失败';}

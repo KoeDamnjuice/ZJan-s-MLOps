@@ -147,6 +147,37 @@ class RunControlsAndStaticTests(unittest.TestCase):
             time.sleep(0.1)
         restarted_detail = self.api(f'/api/jobs/{restarted_run_id}')
         self.assertEqual(restarted_detail['status']['result']['message'], 'snapshot-preserved')
+        self.assertEqual(restarted_detail['module'], 'ctrl-mod')
+        self.assertEqual(restarted_detail['parameters']['message'], 'snapshot-preserved')
+
+        # 3b. Restart with modified parameters and runtime overrides, and verify original snapshot stays intact.
+        with self.assertRaises(urllib.error.HTTPError) as bad_ctx:
+            self.api(f'/api/jobs/{quick_run_id}/restart', {'request_id': 'bad-params', 'parameters': ['not-an-object']})
+        self.assertEqual(bad_ctx.exception.code, 400)
+
+        edited = self.api(
+            f'/api/jobs/{quick_run_id}/restart',
+            {
+                'request_id': 'quick-edited',
+                'parameters': {'sleep': 0, 'message': 'user-modified-on-restart'},
+                'runtime': {'gpu': {'mode': 'none'}, 'network': 'none', 'shm_size': '128m', 'env': {'RESTART_EDIT': '1'}},
+            },
+        )
+        self.assertEqual(edited['submission_id'], 'quick-edited')
+        edited_run_id = None
+        for _ in range(100):
+            sub = self.api('/api/submissions/quick-edited')['status']
+            if sub['state'] == 'succeeded':
+                edited_run_id = sub['run_id']
+                break
+            time.sleep(0.1)
+        self.assertIsNotNone(edited_run_id)
+        edited_detail = self.api(f'/api/jobs/{edited_run_id}')
+        self.assertEqual(edited_detail['status']['result']['message'], 'user-modified-on-restart')
+        self.assertEqual(edited_detail['resolved_runtime']['shm_size'], '128m')
+        self.assertEqual(edited_detail['resolved_runtime']['env']['RESTART_EDIT'], '1')
+        # Original job's saved parameters snapshot must remain untouched.
+        self.assertEqual(self.api(f'/api/jobs/{quick_run_id}')['parameters']['message'], 'snapshot-preserved')
 
         # 4. Delete record: hidden from API, but log file on disk is preserved.
         log_file = self.state / 'jobs' / quick_run_id / 'output.log'

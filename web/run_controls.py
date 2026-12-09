@@ -97,7 +97,14 @@ def control(kind, key, action, body, jobs, submissions, submit):
             snapshot = read((job/'request.json') if job else (folder/'snapshot.json'))
             if not snapshot.get('definition') or 'config' not in snapshot:
                 raise ValueError('该记录没有可用的参数快照，无法重启')
+            parameters = snapshot['config'] if 'parameters' not in body else body['parameters']
+            if not isinstance(parameters, dict):
+                raise ValueError('运行参数必须是 JSON 对象')
+            default_runtime = snapshot.get('resolved_runtime') or snapshot['definition'].get('runtime')
+            runtime = default_runtime if 'runtime' not in body else body['runtime']
+            if runtime is not None and not isinstance(runtime, dict):
+                raise ValueError('容器运行设置必须是 JSON 对象')
             return submit({'request_id': body.get('request_id'), 'config': {
-                'module': snapshot['definition']['id'], 'parameters': snapshot['config'],
-                'runtime': snapshot.get('resolved_runtime') or snapshot['definition'].get('runtime')}})
+                'module': snapshot['definition']['id'], 'parameters': parameters,
+                'runtime': runtime}})
         raise ValueError('不支持的操作')

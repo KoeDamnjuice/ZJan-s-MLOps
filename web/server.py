@@ -174,9 +174,18 @@ class Handler(BaseHTTPRequestHandler):
                 folder = (JOBS if kind == 'jobs' else SUBMISSIONS)/key
                 if not folder.is_dir() or (folder/'deleted.json').exists():
                     return self.reply(404, {'error': '任务不存在'})
-                return self.reply(200, {'status': job_state(read(folder/'status.json')) if kind == 'jobs' else submission_state(folder),
+                raw_status = job_state(read(folder/'status.json')) if kind == 'jobs' else submission_state(folder)
+                raw_req = read(folder/'request.json', {}) or {}
+                raw_snap = read(folder/'snapshot.json', {}) or {}
+                parameters = read(folder/'config.json')
+                if parameters is None:
+                    parameters = raw_req.get('parameters') if kind == 'submissions' else raw_req.get('config')
+                module_id = (raw_status or {}).get('module') or (raw_req.get('definition') or {}).get('id') or raw_req.get('module') or (raw_snap.get('definition') or {}).get('id')
+                return self.reply(200, {'status': raw_status,
+                                       'module': module_id,
+                                       'parameters': parameters,
                                        'config': read(folder/'config.json') or read(folder/'request.json'),
-                                       'resolved_runtime': read(folder/'resolved-runtime.json') or (read(folder/'snapshot.json', {}) or read(folder/'request.json', {})).get('resolved_runtime'),
+                                       'resolved_runtime': read(folder/'resolved-runtime.json') or (raw_snap or raw_req).get('resolved_runtime'),
                                        'docker_command': read(folder/'container-command.json'),
                                        'log': tail(folder/('output.log' if kind == 'jobs' else 'launcher.log'))})
             files = {'/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/themes.css': ('themes.css', 'text/css; charset=utf-8'),  '/minimal.css': ('minimal.css', 'text/css; charset=utf-8'), '/pixel.woff2': ('pixel.woff2', 'font/woff2'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}

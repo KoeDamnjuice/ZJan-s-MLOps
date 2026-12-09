@@ -48,7 +48,22 @@ for(const [zh,ja,en] of [
 ['已提交重启任务','再実行を送信しました','Restart submitted'],['任务已停止','タスクを停止しました','Task stopped'],['运行记录已删除','実行履歴を削除しました','Run record deleted'],
 ['按原参数新建一次运行？已有输出目录仍受项目保护，不会自动清空。','同じ設定で再実行しますか？既存の出力は自動削除されません。','Start a new run with the same parameters? Existing output will not be cleared.'],
 ['停止此任务？未保存的训练进度可能丢失。','このタスクを停止しますか？未保存の進捗は失われる場合があります。','Stop this task? Unsaved training progress may be lost.'],
-['删除此运行记录？日志和训练输出文件会保留。','この実行履歴を削除しますか？ログと出力ファイルは保持されます。','Delete this run record? Logs and output files will be retained.']
+['删除此运行记录？日志和训练输出文件会保留。','この実行履歴を削除しますか？ログと出力ファイルは保持されます。','Delete this run record? Logs and output files will be retained.'],
+['重启任务','タスクを再実行','Restart task'],
+['基于本次历史参数快照，可直接修改后重启；已有输出目录不会自动清空。','この実行のパラメータを編集して再実行できます。既存の出力先は自動削除されません。','Edit the saved parameter snapshot before restarting. Existing output directories will not be cleared.'],
+['容器环境','コンテナ設定','Container runtime'],
+['恢复原快照','元の設定に戻す','Restore snapshot'],
+['载入到工作台','ワークスペースに読み込む','Load into studio'],
+['运行参数（JSON）','実行パラメータ（JSON）','Run parameters (JSON)'],
+['容器运行设置（JSON，留空沿用原快照容器设置）','コンテナ設定（JSON・空欄で元の設定を使用）','Container runtime (JSON; leave empty to keep snapshot runtime)'],
+['取消','キャンセル','Cancel'],
+['确认重启','再実行を確定','Confirm restart'],
+['可直接提交，或修改参数后校验并重启','そのまま送信するか、パラメータを編集して検証・再実行できます','Submit directly, or edit parameters and validate before restarting'],
+['配置已修改，可直接提交或先校验配置','設定を変更しました。送信または検証できます','Configuration modified; validate or submit directly'],
+['服务端校验通过，可以重启','サーバー検証に成功。再実行できます','Server validation passed; ready to restart'],
+['已恢复该次运行原快照参数','元の実行パラメータに戻しました','Restored original snapshot parameters'],
+['已载入历史参数到工作台','履歴パラメータをワークスペースに読み込みました','Loaded historical parameters into studio'],
+['该记录没有可用的参数快照，无法重启','この記録には再実行可能なパラメータがありません','No parameter snapshot is available to restart this run']
 ]) translations.set(zh,{'ja':ja,'en':en});
 // Close actions and boolean choices share a Chinese label; use context below.
 const languages=['zh-CN','ja','en'], themes=['normal','dark','japanese','chinese'];
