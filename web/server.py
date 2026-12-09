@@ -130,9 +130,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(raw)))
-        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Cache-Control', 'public, max-age=86400' if content_type == 'font/woff2' else 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -179,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
                                        'resolved_runtime': read(folder/'resolved-runtime.json') or (read(folder/'snapshot.json', {}) or read(folder/'request.json', {})).get('resolved_runtime'),
                                        'docker_command': read(folder/'container-command.json'),
                                        'log': tail(folder/('output.log' if kind == 'jobs' else 'launcher.log'))})
-            files = {'/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/themes.css': ('themes.css', 'text/css; charset=utf-8'),  '/minimal.css': ('minimal.css', 'text/css; charset=utf-8'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
+            files = {'/i18n.js': ('i18n.js', 'text/javascript; charset=utf-8'), '/themes.css': ('themes.css', 'text/css; charset=utf-8'),  '/minimal.css': ('minimal.css', 'text/css; charset=utf-8'), '/pixel.woff2': ('pixel.woff2', 'font/woff2'), '/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8')}
             if path in files:
                 file, mime = files[path]
                 return self.reply(200, (STATIC/file).read_bytes(), mime)

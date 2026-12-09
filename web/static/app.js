@@ -420,13 +420,14 @@ $('images-refresh').onclick=()=>refreshRuntime();
     const depth = Math.random();
     return {
       x: Math.random() * w,
-      y: randomY ? Math.random() * h : -8 - Math.random() * 24,
-      r: 0.9 + depth * 2.1,
-      vy: 0.28 + depth * 0.65,
-      vx: -0.18 + Math.random() * 0.25,
+      y: randomY ? Math.random() * h : -12 - Math.random() * 24,
+      size: depth > 0.72 ? 4 : depth > 0.32 ? 3 : 2,
+      cross: depth > 0.78,
+      vy: 0.26 + depth * 0.62,
+      vx: -0.16 + Math.random() * 0.24,
       phase: Math.random() * Math.PI * 2,
-      sway: 0.25 + depth * 0.45,
-      alpha: 0.32 + depth * 0.52,
+      sway: 0.22 + depth * 0.42,
+      alpha: 0.45 + depth * 0.5,
     };
   }
 
@@ -438,6 +439,7 @@ $('images-refresh').onclick=()=>refreshRuntime();
   function draw(ts) {
     if (!enabled || document.hidden) { raf = 0; return; }
     const dark = document.documentElement.dataset.theme === 'dark';
+    ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, w, h);
     const t = ts * 0.00055;
     for (const f of flakes) {
@@ -447,20 +449,22 @@ $('images-refresh').onclick=()=>refreshRuntime();
       if (f.x < -10) f.x = w + 8;
       else if (f.x > w + 10) f.x = -8;
 
-      const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.2);
-      if (dark) {
-        grad.addColorStop(0, `rgba(240, 247, 255, ${f.alpha})`);
-        grad.addColorStop(0.55, `rgba(205, 224, 245, ${f.alpha * 0.42})`);
-        grad.addColorStop(1, 'rgba(205, 224, 245, 0)');
-      } else {
-        grad.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.18)})`);
-        grad.addColorStop(0.55, `rgba(176, 198, 222, ${f.alpha * 0.34})`);
-        grad.addColorStop(1, 'rgba(176, 198, 222, 0)');
+      // Snap to 2px integer grid for authentic 8-bit pixel snowfall.
+      const px = Math.round(f.x / 2) * 2;
+      const py = Math.round(f.y / 2) * 2;
+      if (!dark) {
+        ctx.fillStyle = `rgba(148, 174, 202, ${f.alpha * 0.45})`;
+        ctx.fillRect(px + 1, py + 1, f.size, f.size);
       }
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, f.r * 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = dark
+        ? `rgba(232, 243, 255, ${f.alpha})`
+        : `rgba(255, 255, 255, ${Math.min(1, f.alpha + 0.2)})`;
+      if (f.cross) {
+        ctx.fillRect(px, py - 2, 2, 6);
+        ctx.fillRect(px - 2, py, 6, 2);
+      } else {
+        ctx.fillRect(px, py, f.size, f.size);
+      }
     }
     raf = requestAnimationFrame(draw);
   }
