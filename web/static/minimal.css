@@ -723,7 +723,12 @@ h2 {
 
 /* 运行记录表格 */
 .history-section {
-  margin-top: 22px;
+  margin-top: 0;
+}
+
+.history-section > .section-title,
+#studio > .section-title {
+  margin-top: 0;
 }
 
 #filter {

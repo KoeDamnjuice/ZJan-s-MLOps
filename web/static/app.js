@@ -187,7 +187,9 @@ function renderModules() {
 }
 function setView(view) {
   const history=view==='history';
+  state.view=view;
   $('studio').classList.toggle('hidden',history);
+  $('history-section').classList.toggle('hidden',!history);
   $('breadcrumb').textContent=history?'运行记录':'流水线工作台';
   $('page-title').textContent=history?'运行记录':'流水线工作台';
   $('page-subtitle').textContent=history?'查看真实任务状态、执行日志与冻结的运行配置。':'从数据准备到模型训练，在一个工作台中配置、运行与追踪。';
