@@ -305,7 +305,10 @@ footer,
   font-size: 12px;
   margin: 2px 0;
   border-left: 3px solid transparent;
-  transition: none;
+  transition: background-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              color 0.22s ease,
+              border-left-color 0.24s ease,
+              padding-left 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav:hover {
@@ -317,6 +320,7 @@ footer,
   background: var(--nav-active);
   color: var(--nav-selected);
   border-left-color: var(--green);
+  padding-left: 13px;
 }
 
 .nav kbd {
@@ -331,6 +335,7 @@ footer,
   overflow: hidden;
   text-overflow: ellipsis;
   border-left: 3px solid transparent;
+  transition: background-color 0.22s ease, color 0.22s ease, border-left-color 0.22s ease;
 }
 
 .side-module::before {
@@ -719,6 +724,57 @@ h2 {
   border: 1px solid var(--line);
   color: var(--text-secondary);
   padding: 2px 7px;
+}
+
+/* 工作台 <-> 运行记录 视图切换渐变 */
+#breadcrumb {
+  display: inline-block;
+}
+
+@keyframes mlopsViewLeave {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes mlopsViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mlopsTitleFade {
+  from {
+    opacity: 0;
+    transform: translateX(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.view-leave {
+  animation: mlopsViewLeave 0.12s ease-out forwards;
+  pointer-events: none;
+}
+
+.view-enter {
+  animation: mlopsViewEnter 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.title-fade {
+  animation: mlopsTitleFade 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* 运行记录表格 */

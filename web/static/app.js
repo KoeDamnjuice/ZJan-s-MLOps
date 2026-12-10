@@ -185,15 +185,39 @@ function renderModules() {
   $('side-modules').innerHTML=state.catalog.map(m=>`<button class="side-module ${m.id===state.module?'active':''}" data-module="${escape(m.id)}" translate="no">${escape(m.title)}</button>`).join('');
   document.querySelectorAll('[data-module]').forEach(el=>el.onclick=()=>switchModule(el.dataset.module));
 }
+state.view='studio';
 function setView(view) {
-  const history=view==='history';
-  state.view=view;
-  $('studio').classList.toggle('hidden',history);
-  $('history-section').classList.toggle('hidden',!history);
-  $('breadcrumb').textContent=history?'运行记录':'流水线工作台';
-  $('page-title').textContent=history?'运行记录':'流水线工作台';
-  $('page-subtitle').textContent=history?'查看真实任务状态、执行日志与冻结的运行配置。':'从数据准备到模型训练，在一个工作台中配置、运行与追踪。';
-  document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===view));
+  const next=view==='history'?'history':'studio';
+  const prev=state.view||'studio';
+  state.view=next;
+  const history=next==='history';
+  document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===next));
+  const applySwap=animateIn=>{
+    const incoming=$(history?'history-section':'studio');
+    const outgoing=$(history?'studio':'history-section');
+    outgoing.classList.remove('view-enter','view-leave');
+    outgoing.classList.add('hidden');
+    incoming.classList.remove('hidden','view-leave','view-enter');
+    $('breadcrumb').textContent=history?'运行记录':'流水线工作台';
+    $('page-title').textContent=history?'运行记录':'流水线工作台';
+    $('page-subtitle').textContent=history?'查看真实任务状态、执行日志与冻结的运行配置。':'从数据准备到模型训练，在一个工作台中配置、运行与追踪。';
+    if(animateIn) {
+      void incoming.offsetWidth;
+      incoming.classList.add('view-enter');
+      const title=$('page-title'), crumb=$('breadcrumb');
+      title.classList.remove('title-fade');crumb.classList.remove('title-fade');
+      void title.offsetWidth;
+      title.classList.add('title-fade');crumb.classList.add('title-fade');
+    }
+  };
+  if(prev===next) { if(!state.viewTimer) applySwap(false); return; }
+  clearTimeout(state.viewTimer);state.viewTimer=null;
+  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { applySwap(false); return; }
+  const currentEl=$(prev==='history'?'history-section':'studio');
+  if(currentEl.classList.contains('hidden')) { applySwap(true); return; }
+  currentEl.classList.remove('view-enter');
+  currentEl.classList.add('view-leave');
+  state.viewTimer=setTimeout(()=>{ state.viewTimer=null; applySwap(true); },115);
 }
 function date(value) { return value?new Date(typeof value==='number'?value*1000:value).toLocaleString(window.MLOpsI18n?.locale || 'zh-CN',{hour12:false}):'—'; }
 function badge(value) { return `<span class="badge ${escape(value)}">● ${escape(labels[value]||value||'未知')}</span>`; }
