@@ -191,6 +191,48 @@ class RunControlsAndStaticTests(unittest.TestCase):
         self.assertNotIn(quick_run_id, listed_ids)
         self.assertTrue(log_file.is_file(), 'Deletion must preserve underlying log artifacts')
 
+    def test_gpu_monitor_live_and_dynamic_count(self):
+        sys.path.insert(0, str(PLATFORM / 'web'))
+        from gpu_monitor import parse_nvidia_smi_xml
+
+        # 1. Verify live /api/gpus telemetry on host
+        live = self.api('/api/gpus')
+        self.assertTrue(live['available'])
+        self.assertGreaterEqual(live['count'], 1)
+        self.assertEqual(len(live['gpus']), live['count'])
+        self.assertGreater(live['gpus'][0]['memory_total_mib'], 0)
+
+        # 2. Verify dynamic N GPU count parsing (e.g., N=3 with active processes)
+        def gpu_xml(i, used):
+            return (
+                f'<gpu id="0000:0{i}:00.0"><product_name>NVIDIA H20</product_name>'
+                f'<product_architecture>Hopper</product_architecture><uuid>GPU-TEST-{i}</uuid>'
+                f'<minor_number>{i}</minor_number><performance_state>P0</performance_state>'
+                f'<fb_memory_usage><total>97871 MiB</total><reserved>515 MiB</reserved>'
+                f'<used>{used} MiB</used><free>{97356 - used} MiB</free></fb_memory_usage>'
+                f'<utilization><gpu_util>{i * 25} %</gpu_util><memory_util>10 %</memory_util></utilization>'
+                f'<temperature><gpu_temp>{32 + i} C</gpu_temp><memory_temp>{38 + i} C</memory_temp></temperature>'
+                f'<gpu_power_readings><instant_power_draw>{75 + i * 50}.5 W</instant_power_draw>'
+                f'<current_power_limit>500.00 W</current_power_limit></gpu_power_readings>'
+                f'<clocks><graphics_clock>1980 MHz</graphics_clock><sm_clock>1980 MHz</sm_clock><mem_clock>2619 MHz</mem_clock></clocks>'
+                f'<processes><process_info><pid>{1000 + i}</pid><type>C</type><process_name>python3</process_name>'
+                f'<used_memory>{used} MiB</used_memory></process_info></processes></gpu>'
+            )
+
+        xml3 = (
+            '<?xml version="1.0"?><nvidia_smi_log><driver_version>580.159.03</driver_version>'
+            '<cuda_version>13.0</cuda_version>'
+            + gpu_xml(0, 10000) + gpu_xml(1, 48935) + gpu_xml(2, 85000)
+            + '</nvidia_smi_log>'
+        )
+        parsed = parse_nvidia_smi_xml(xml3, 'RAW_SMI')
+        self.assertEqual(parsed['count'], 3)
+        self.assertEqual(len(parsed['gpus']), 3)
+        self.assertEqual(len(parsed['processes']), 3)
+        self.assertAlmostEqual(parsed['gpus'][1]['memory_percent'], round(48935 / 97871 * 100, 2))
+        self.assertEqual(parsed['gpus'][2]['gpu_util'], 50)
+        self.assertEqual(parsed['raw'], 'RAW_SMI')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

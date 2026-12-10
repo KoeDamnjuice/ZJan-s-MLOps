@@ -63,7 +63,29 @@ for(const [zh,ja,en] of [
 ['服务端校验通过，可以重启','サーバー検証に成功。再実行できます','Server validation passed; ready to restart'],
 ['已恢复该次运行原快照参数','元の実行パラメータに戻しました','Restored original snapshot parameters'],
 ['已载入历史参数到工作台','履歴パラメータをワークスペースに読み込みました','Loaded historical parameters into studio'],
-['该记录没有可用的参数快照，无法重启','この記録には再実行可能なパラメータがありません','No parameter snapshot is available to restart this run']
+['该记录没有可用的参数快照，无法重启','この記録には再実行可能なパラメータがありません','No parameter snapshot is available to restart this run'],
+['GPU 状态监控','GPU モニター','GPU monitor'],
+['显存占用','VRAM 使用量','VRAM usage'],
+['每 2 秒刷新','2秒ごとに更新','Refreshes every 2s'],
+['设备参数','デバイスパラメータ','Device parameters'],
+['实时同步 nvidia-smi','nvidia-smi リアルタイム同期','Live nvidia-smi telemetry'],
+['核心利用率','GPU 使用率','GPU utilization'],
+['功耗 / 上限','消費電力 / 上限','Power draw / limit'],
+['显存已用 / 总量','VRAM 使用 / 合計','VRAM used / total'],
+['显存带宽利用率','メモリ帯域使用率','Memory bus utilization'],
+['温度（核心 / 显存）','温度（GPU / メモリ）','Temperature (GPU / Mem)'],
+['核心 / SM / 显存频率','GPU / SM / メモリ周波数','Graphics / SM / Mem clocks'],
+['计算 / 持久 / MIG','計算 / 永続 / MIG','Compute / Persist / MIG'],
+['PCIe 总线 / 链路','PCIe バス / リンク','PCIe bus / link'],
+['PCIe 吞吐（TX / RX）','PCIe 転送（TX / RX）','PCIe throughput (TX / RX)'],
+['风扇 / ECC 未纠错','ファン / ECC エラー','Fan / Uncorrected ECC'],
+['活跃进程','実行中プロセス','Active processes'],
+['GPU 计算进程','GPU プロセス','GPU processes'],
+['类型','種別','Type'],
+['进程名','プロセス名','Process name'],
+['当前无活跃 GPU 进程','実行中の GPU プロセスはありません','No running GPU processes'],
+['原始 nvidia-smi 输出','生の nvidia-smi 出力','Raw nvidia-smi output'],
+['未检测到可用 NVIDIA GPU','利用可能な NVIDIA GPU が見つかりません','No NVIDIA GPUs detected']
 ]) translations.set(zh,{'ja':ja,'en':en});
 // Close actions and boolean choices share a Chinese label; use context below.
 const languages=['zh-CN','ja','en'], themes=['normal','dark','japanese','chinese'];

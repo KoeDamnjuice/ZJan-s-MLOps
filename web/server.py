@@ -161,6 +161,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/runtime':
                 from containers import inventory
                 return self.reply(200, inventory())
+            if path == '/api/gpus':
+                from gpu_monitor import snapshot as gpu_snapshot
+                return self.reply(200, gpu_snapshot())
             if path == '/api/jobs':
                 rows = [read(p) for p in JOBS.glob('*/status.json') if not (p.parent/'deleted.json').exists()]
                 rows = [job_state(v) for v in rows if v]

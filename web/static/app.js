@@ -185,22 +185,30 @@ function renderModules() {
   $('side-modules').innerHTML=state.catalog.map(m=>`<button class="side-module ${m.id===state.module?'active':''}" data-module="${escape(m.id)}" translate="no">${escape(m.title)}</button>`).join('');
   document.querySelectorAll('[data-module]').forEach(el=>el.onclick=()=>switchModule(el.dataset.module));
 }
+const VIEWS={
+  studio:{id:'studio',title:'流水线工作台',subtitle:'从数据准备到模型训练，在一个工作台中配置、运行与追踪。'},
+  history:{id:'history-section',title:'运行记录',subtitle:'查看真实任务状态、执行日志与冻结的运行配置。'},
+  gpu:{id:'gpu-section',title:'GPU 状态监控',subtitle:'实时可视化服务器 GPU 数量、显存占用与 nvidia-smi 遥测参数。'}
+};
 state.view='studio';
 function setView(view) {
-  const next=view==='history'?'history':'studio';
+  const next=VIEWS[view]?view:'studio';
   const prev=state.view||'studio';
   state.view=next;
-  const history=next==='history';
   document.querySelectorAll('[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===next));
   const applySwap=animateIn=>{
-    const incoming=$(history?'history-section':'studio');
-    const outgoing=$(history?'studio':'history-section');
-    outgoing.classList.remove('view-enter','view-leave');
-    outgoing.classList.add('hidden');
+    const meta=VIEWS[next];
+    for(const [k,v] of Object.entries(VIEWS)) {
+      const el=$(v.id);
+      if(k!==next) { el.classList.remove('view-enter','view-leave'); el.classList.add('hidden'); }
+    }
+    const statsEl=document.querySelector('.stats');
+    if(statsEl) statsEl.classList.toggle('hidden',next==='gpu');
+    const incoming=$(meta.id);
     incoming.classList.remove('hidden','view-leave','view-enter');
-    $('breadcrumb').textContent=history?'运行记录':'流水线工作台';
-    $('page-title').textContent=history?'运行记录':'流水线工作台';
-    $('page-subtitle').textContent=history?'查看真实任务状态、执行日志与冻结的运行配置。':'从数据准备到模型训练，在一个工作台中配置、运行与追踪。';
+    $('breadcrumb').textContent=meta.title;
+    $('page-title').textContent=meta.title;
+    $('page-subtitle').textContent=meta.subtitle;
     if(animateIn) {
       void incoming.offsetWidth;
       incoming.classList.add('view-enter');
@@ -209,11 +217,12 @@ function setView(view) {
       void title.offsetWidth;
       title.classList.add('title-fade');crumb.classList.add('title-fade');
     }
+    if(next==='gpu') refreshGpus();
   };
   if(prev===next) { if(!state.viewTimer) applySwap(false); return; }
   clearTimeout(state.viewTimer);state.viewTimer=null;
   if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { applySwap(false); return; }
-  const currentEl=$(prev==='history'?'history-section':'studio');
+  const currentEl=$(VIEWS[prev].id);
   if(currentEl.classList.contains('hidden')) { applySwap(true); return; }
   currentEl.classList.remove('view-enter');
   currentEl.classList.add('view-leave');
@@ -367,8 +376,10 @@ async function openRunConfig(kind,id) {
   }
 }
 async function refresh() {
+  if(document.hidden) return;
   try {
     const result=await api('/api/jobs');state.jobs=result.jobs;state.submissions=result.submissions;renderJobs();
+    if(state.view!=='gpu') refreshGpus();
     $('connection').textContent='已连接内网平台';$('connection-dot').style.background='';
     $('global-error').classList.add('hidden');
     if(state.detail && $('job-dialog').open) await loadDetail();
@@ -376,6 +387,101 @@ async function refresh() {
     $('connection').textContent='连接中断';$('connection-dot').style.background='#c9826d';
     $('global-error').textContent=`状态刷新失败：${error.message}。请检查 SSH 隧道；当前页面保留上次数据。`;$('global-error').classList.remove('hidden');
   }
+}
+function barLevel(pct) { return pct>=80?'high':pct>=50?'mid':'low'; }
+function fmtNum(v,unit='') { return v===null||v===undefined||v===''?'—':`${v}${unit}`; }
+function renderGpus(data) {
+  state.gpus=data;
+  const count=data?.available?Number(data.count||0):0;
+  $('nav-gpu-count').textContent=data?.available?String(count):'—';
+  $('gpu-count-tag').textContent=`${count} GPU`;
+  $('gpu-driver-tag').textContent=data?.available?`Driver ${data.driver_version||'—'} · CUDA ${data.cuda_version||'—'}`:'nvidia-smi 不可用';
+  if(data?.sampled_at) {
+    const ts=new Date(data.sampled_at*1000).toLocaleTimeString(window.MLOpsI18n?.locale||'zh-CN',{hour12:false});
+    $('gpu-updated').textContent=ts;
+  }
+  if(!data?.available || count===0) {
+    state.gpuSig=null;
+    $('gpu-vram-summary').textContent='—';
+    $('gpu-bars').innerHTML=`<div class="empty">${escape(data?.error||'未检测到可用 NVIDIA GPU')}</div>`;
+    $('gpu-cards').innerHTML='';
+    $('gpu-procs-body').innerHTML='';
+    $('gpu-procs-count').textContent='0';
+    $('gpu-procs-empty').classList.remove('hidden');
+    $('gpu-raw').textContent=data?.raw||'';
+    return;
+  }
+  const gpus=data.gpus||[];
+  const totalUsed=gpus.reduce((s,g)=>s+(g.memory_used_mib||0),0);
+  const totalCap=gpus.reduce((s,g)=>s+(g.memory_total_mib||0),0);
+  const totalPct=totalCap>0?((totalUsed/totalCap)*100).toFixed(1):'0.0';
+  $('gpu-vram-summary').textContent=`Total ${totalUsed.toLocaleString()} / ${totalCap.toLocaleString()} MiB (${totalPct}%)`;
+
+  const sig=gpus.map(g=>`${g.index}:${g.uuid}`).join('|');
+  if(state.gpuSig!==sig) {
+    state.gpuSig=sig;
+    $('gpu-bars').innerHTML=gpus.map((g,i)=>`<div class="gpu-vram-row" data-gpu-bar="${i}"><div class="gpu-vram-head"><div class="gpu-vram-title" translate="no"><strong>GPU ${escape(g.index)}</strong><span>${escape(g.name)}</span><span class="gpu-quick-pill" data-role="quick"></span></div><div class="gpu-vram-nums" translate="no"><strong data-role="used-total"></strong><span data-role="sub-mem"></span></div></div><div class="gpu-bar-track"><div class="gpu-bar-fill" data-role="fill"></div><div class="gpu-bar-reserved" data-role="reserved"></div></div></div>`).join('');
+    $('gpu-cards').innerHTML=gpus.map((g,i)=>`<article class="panel gpu-card" data-gpu-card="${i}"><div class="panel-header"><div translate="no"><strong>GPU ${escape(g.index)}</strong><span class="tag">${escape(g.name)}${g.architecture?' · '+escape(g.architecture):''}</span></div><span class="tag" data-role="pstate" translate="no"></span></div><div class="gpu-card-body"><div class="gpu-mini-meters"><div class="gpu-mini-row"><div class="gpu-mini-head"><span>核心利用率</span><strong data-role="gpu-util" translate="no"></strong></div><div class="gpu-mini-track"><div class="gpu-mini-fill" data-role="gpu-util-bar"></div></div></div><div class="gpu-mini-row"><div class="gpu-mini-head"><span>功耗 / 上限</span><strong data-role="power" translate="no"></strong></div><div class="gpu-mini-track"><div class="gpu-mini-fill" data-role="power-bar"></div></div></div></div><dl class="gpu-kv"><dt>显存已用 / 总量</dt><dd data-role="kv-mem" translate="no"></dd><dt>显存带宽利用率</dt><dd data-role="kv-mem-util" translate="no"></dd><dt>温度（核心 / 显存）</dt><dd data-role="kv-temp" translate="no"></dd><dt>核心 / SM / 显存频率</dt><dd data-role="kv-clock" translate="no"></dd><dt>计算 / 持久 / MIG</dt><dd data-role="kv-modes" translate="no"></dd><dt>PCIe 总线 / 链路</dt><dd data-role="kv-pcie" translate="no"></dd><dt>PCIe 吞吐（TX / RX）</dt><dd data-role="kv-pcie-io" translate="no"></dd><dt>风扇 / ECC 未纠错</dt><dd data-role="kv-ecc" translate="no"></dd><dt>活跃进程</dt><dd data-role="kv-procs" translate="no"></dd><dt>UUID</dt><dd class="gpu-uuid" data-role="kv-uuid" translate="no"></dd></dl></div></article>`).join('');
+  }
+
+  gpus.forEach((g,i)=>{
+    const pct=Math.min(100,Math.max(0,Number(g.memory_percent||0)));
+    const resPct=g.memory_total_mib>0?Math.min(100-pct,Math.max(0,((g.memory_reserved_mib||0)/g.memory_total_mib)*100)):0;
+    const barRow=document.querySelector(`[data-gpu-bar="${i}"]`);
+    if(barRow) {
+      barRow.querySelector('[data-role="quick"]').textContent=`${fmtNum(g.temp_c,'°C')} · Util ${fmtNum(g.gpu_util,'%')}`;
+      barRow.querySelector('[data-role="used-total"]').textContent=`${(g.memory_used_mib||0).toLocaleString()} / ${(g.memory_total_mib||0).toLocaleString()} MiB (${pct.toFixed(1)}%)`;
+      barRow.querySelector('[data-role="sub-mem"]').textContent=`Free ${(g.memory_free_mib??0).toLocaleString()} MiB`+(g.memory_reserved_mib?` · Rsv ${g.memory_reserved_mib} MiB`:'');
+      const fill=barRow.querySelector('[data-role="fill"]');
+      fill.style.width=`${pct}%`;
+      fill.dataset.level=barLevel(pct);
+      const rsv=barRow.querySelector('[data-role="reserved"]');
+      rsv.style.width=`${resPct}%`;
+      rsv.style.left=`${pct}%`;
+    }
+    const card=document.querySelector(`[data-gpu-card="${i}"]`);
+    if(card) {
+      const util=Number(g.gpu_util??0);
+      const pwrPct=(g.power_draw_w!=null&&g.power_limit_w>0)?Math.min(100,Math.max(0,(g.power_draw_w/g.power_limit_w)*100)):0;
+      card.querySelector('[data-role="pstate"]').textContent=`${g.pstate||'—'} · ${fmtNum(g.temp_c,'°C')}`;
+      card.querySelector('[data-role="gpu-util"]').textContent=fmtNum(g.gpu_util,'%');
+      const uBar=card.querySelector('[data-role="gpu-util-bar"]');
+      uBar.style.width=`${Math.min(100,Math.max(0,util))}%`;
+      uBar.dataset.level=barLevel(util);
+      card.querySelector('[data-role="power"]').textContent=g.power_draw_w!=null?`${g.power_draw_w} W / ${g.power_limit_w??'—'} W`:'—';
+      const pBar=card.querySelector('[data-role="power-bar"]');
+      pBar.style.width=`${pwrPct}%`;
+      pBar.dataset.level=barLevel(pwrPct);
+      card.querySelector('[data-role="kv-mem"]').textContent=`${(g.memory_used_mib||0).toLocaleString()} / ${(g.memory_total_mib||0).toLocaleString()} MiB (${pct.toFixed(1)}%)`;
+      card.querySelector('[data-role="kv-mem-util"]').textContent=fmtNum(g.memory_util,'%');
+      card.querySelector('[data-role="kv-temp"]').textContent=`${fmtNum(g.temp_c,'°C')} / ${fmtNum(g.memory_temp_c,'°C')}`;
+      const maxClk=g.clock_max_graphics_mhz?` (Max ${g.clock_max_graphics_mhz}/${g.clock_max_mem_mhz||'—'})`:'';
+      card.querySelector('[data-role="kv-clock"]').textContent=`${g.clock_graphics_mhz??'—'} / ${g.clock_sm_mhz??'—'} / ${g.clock_mem_mhz??'—'} MHz${maxClk}`;
+      card.querySelector('[data-role="kv-modes"]').textContent=`${g.compute_mode||'—'} · Persist ${g.persistence_mode||'—'} · MIG ${g.mig_mode||'Disabled'}`;
+      const link=g.pcie_gen?` · Gen${g.pcie_gen} ${g.pcie_width||''}`.trimEnd():'';
+      card.querySelector('[data-role="kv-pcie"]').textContent=`${g.bus_id||'—'}${link}`;
+      card.querySelector('[data-role="kv-pcie-io"]').textContent=(g.pcie_tx||g.pcie_rx)?`${g.pcie_tx||'—'} / ${g.pcie_rx||'—'}`:'—';
+      const eccText=g.ecc_mode&&g.ecc_mode!=='N/A'?`ECC ${g.ecc_mode}${g.ecc_uncorr!=null?` (${g.ecc_uncorr})`:''}`:'ECC N/A';
+      card.querySelector('[data-role="kv-ecc"]').textContent=`Fan ${g.fan_speed||'N/A'} · ${eccText}`;
+      card.querySelector('[data-role="kv-procs"]').textContent=String(g.process_count??0);
+      card.querySelector('[data-role="kv-uuid"]').textContent=g.uuid||'—';
+    }
+  });
+
+  const procs=data.processes||[];
+  $('gpu-procs-count').textContent=String(procs.length);
+  $('gpu-procs-empty').classList.toggle('hidden',procs.length>0);
+  $('gpu-procs-body').innerHTML=procs.map(p=>`<tr translate="no"><td>GPU ${escape(p.gpu_index)}</td><td>${escape(p.pid??'—')}</td><td>${escape(p.type||'C')}</td><td>${escape(p.process_name||'—')}</td><td>${p.used_memory_mib!=null?escape(p.used_memory_mib+' MiB'):'—'}</td></tr>`).join('');
+  if(data.raw && $('gpu-raw').textContent!==data.raw) $('gpu-raw').textContent=data.raw;
+}
+async function refreshGpus() {
+  if(state.gpuBusy) return;
+  state.gpuBusy=true;
+  try {
+    const data=await api('/api/gpus');
+    renderGpus(data);
+  } catch {}
+  finally { state.gpuBusy=false; }
 }
 async function openJob(kind,id) { state.detail={kind,id};$('job-title').textContent=id;showTrainingLog('正在读取日志…');$('job-dialog').showModal();await loadDetail(); }
 async function loadDetail() {
@@ -482,7 +588,7 @@ $('restart-submit').onclick=async()=>{
   }
 };
 async function init() {
-  try { await api('/api/runtime/schema');$('module-create').disabled=false;const result=await api('/api/catalog');state.catalog=result.modules;for(const m of state.catalog)if(!m.error){m.schema=Object.keys(m.schema||{}).length?m.schema:inferSchema(m.config);state.drafts[m.id]=clone(m.config);}if(!moduleInfo(state.module))state.module=state.catalog[0]?.id;$('stat-modules').textContent=state.catalog.length;renderModules();renderForm();await refreshRuntime();await refresh();if(!state.timer)state.timer=setInterval(refresh,5000); }
+  try { await api('/api/runtime/schema');$('module-create').disabled=false;const result=await api('/api/catalog');state.catalog=result.modules;for(const m of state.catalog)if(!m.error){m.schema=Object.keys(m.schema||{}).length?m.schema:inferSchema(m.config);state.drafts[m.id]=clone(m.config);}if(!moduleInfo(state.module))state.module=state.catalog[0]?.id;$('stat-modules').textContent=state.catalog.length;renderModules();renderForm();await refreshRuntime();await Promise.all([refresh(),refreshGpus()]);if(!state.timer)state.timer=setInterval(refresh,5000);if(!state.gpuTimer)state.gpuTimer=setInterval(()=>{if(!document.hidden&&state.view==='gpu')refreshGpus();},2000); }
   catch(error){$('global-error').textContent=`平台初始化失败：${error.message}。若刚更新代码，需要管理员重启 Web 服务以加载 Container Runtime 支持，再刷新页面。`;$('global-error').classList.remove('hidden');$('launch').disabled=true;$('validate').disabled=true;$('module-create').disabled=true;$('module-edit').disabled=true;$('connection').textContent='连接失败';}
 }
 init();
